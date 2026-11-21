@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const {
+  redact,
   validateEnv,
   getSourceDbName,
   buildBackupDoc,
@@ -80,5 +81,17 @@ describe("buildBackupDoc", () => {
     expect(() => buildBackupDoc(Buffer.alloc(MAX_BACKUP_BYTES + 1), { sourceDb: "tcg" })).toThrow(
       /document limit/
     );
+  });
+});
+
+describe("redact", () => {
+  test("hides credentials in connection strings", () => {
+    const out = redact("failed for mongodb+srv://backup-job:s3cret@cluster0.abc.mongodb.net/tcg");
+    expect(out).not.toMatch(/s3cret/);
+    expect(out).toContain("mongodb+srv://<credentials>@cluster0.abc.mongodb.net/tcg");
+  });
+
+  test("leaves text without credentials alone", () => {
+    expect(redact("mongodump exited with code 1")).toBe("mongodump exited with code 1");
   });
 });
