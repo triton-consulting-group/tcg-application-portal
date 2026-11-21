@@ -1,0 +1,22 @@
+# Image for the nightly backup cron service on Railway (see docs/DATABASE_BACKUPS.md).
+# Deliberately not named "Dockerfile" so the main backend service keeps its own builder.
+FROM node:20-bookworm-slim
+
+# Pinned MongoDB Database Tools (mongodump/mongorestore) plus age for encryption
+ARG MONGO_TOOLS_VERSION=100.10.0
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends age ca-certificates curl \
+ && curl -fsSL -o /tmp/mongo-tools.deb \
+    "https://fastdl.mongodb.org/tools/db/mongodb-database-tools-debian12-x86_64-${MONGO_TOOLS_VERSION}.deb" \
+ && apt-get install -y --no-install-recommends /tmp/mongo-tools.deb \
+ && rm /tmp/mongo-tools.deb \
+ && apt-get purge -y curl && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+COPY scripts/backupDatabase.js scripts/
+
+USER node
+CMD ["node", "scripts/backupDatabase.js"]
