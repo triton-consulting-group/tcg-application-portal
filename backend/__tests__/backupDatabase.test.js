@@ -95,3 +95,26 @@ describe("redact", () => {
     expect(redact("mongodump exited with code 1")).toBe("mongodump exited with code 1");
   });
 });
+
+describe("restoreDatabase parseArgs", () => {
+  const { parseArgs } = require("../scripts/restoreDatabase");
+
+  test("parses --list", () => {
+    expect(parseArgs(["--list"])).toEqual({ list: true, download: null, out: null });
+  });
+
+  test("parses --download with --out", () => {
+    expect(parseArgs(["--download", "latest", "--out", "b.age"])).toEqual({
+      list: false,
+      download: "latest",
+      out: "b.age",
+    });
+  });
+
+  test.each([[[]], [["--list", "--download", "latest", "--out", "b.age"]], [["--download", "latest"]], [["--bogus"]]])(
+    "rejects %p",
+    (argv) => {
+      expect(() => parseArgs(argv)).toThrow();
+    }
+  );
+});
