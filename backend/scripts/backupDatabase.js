@@ -58,8 +58,11 @@ const buildBackupDoc = (encrypted, { sourceDb, now = new Date() }) => {
 // Strip credentials from connection strings before anything reaches the logs
 const redact = (text) => String(text).replace(/\/\/[^@\s/]*@/g, "//<credentials>@");
 
+// A hung dump would never report failure (and keeps billing), so cap how long it may run
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+
 // Runs `mongodump | age` and resolves with the encrypted archive
-const dumpAndEncrypt = ({ uri, sourceDb, recipient }) =>
+const dumpAndEncrypt = ({ uri, sourceDb, recipient, timeoutMs = DEFAULT_TIMEOUT_MS }) =>
   new Promise((resolve, reject) => {
     const dump = spawn("mongodump", [`--uri=${uri}`, `--db=${sourceDb}`, "--archive", "--gzip"], {
       stdio: ["ignore", "pipe", "pipe"],
@@ -79,9 +82,15 @@ const dumpAndEncrypt = ({ uri, sourceDb, recipient }) =>
       if (child.pid !== undefined && child.exitCode === null) child.kill();
     };
 
+    const timer = setTimeout(
+      () => fail(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`)),
+      timeoutMs
+    );
+
     const fail = (err) => {
       if (failed) return;
       failed = true;
+      clearTimeout(timer);
       stop(dump);
       stop(age);
       reject(err);
@@ -93,7 +102,10 @@ const dumpAndEncrypt = ({ uri, sourceDb, recipient }) =>
         const tail = stderr[name].trim().split("\n").slice(-5).join("\n");
         return fail(new Error(`${name} exited with code ${code}: ${redact(tail)}`));
       }
-      if (exits.mongodump === 0 && exits.age === 0 && !failed) resolve(Buffer.concat(chunks));
+      if (exits.mongodump === 0 && exits.age === 0 && !failed) {
+        clearTimeout(timer);
+        resolve(Buffer.concat(chunks));
+      }
     };
 
     dump.stdout.pipe(age.stdin);
@@ -137,7 +149,12 @@ const main = async (env = process.env) => {
 
     stage = "dumping and encrypting";
     const started = Date.now();
-    const encrypted = await dumpAndEncrypt({ uri, sourceDb, recipient: env.BACKUP_ENCRYPTION_PUBLIC_KEY });
+    const encrypted = await dumpAndEncrypt({
+      uri,
+      sourceDb,
+      recipient: env.BACKUP_ENCRYPTION_PUBLIC_KEY,
+      timeoutMs: Number(env.BACKUP_TIMEOUT_SECONDS) * 1000 || DEFAULT_TIMEOUT_MS,
+    });
 
     stage = "saving backup";
     const doc = buildBackupDoc(encrypted, { sourceDb });
