@@ -13,6 +13,10 @@ node scripts/createSuperAdmin.js
 ```
 **When to run**: Once during initial setup or when you need to create/update the super admin
 
+### `backupDatabase.js` / `restoreDatabase.js`
+**Purpose**: Nightly encrypted database backups (Railway cron) and listing/downloading them for a restore
+**Setup and restore steps**: [docs/DATABASE_BACKUPS.md](../docs/DATABASE_BACKUPS.md)
+
 ## 🧪 Testing Scripts (Development Only)
 
 The following scripts are for development and testing purposes. They are not needed for production:
