@@ -41,11 +41,11 @@ test("describes each kind of activity", async () => {
     { _id: "a5", action: "restore-undone", by: "boss@ucsd.edu", at: "2026-11-21T19:00:00.000Z", details: { collection: "users", recordId: "ccc" } },
   ]);
   render(<ActivityTab unlocked={null} />);
-  expect(await screen.findByText("Restored application aaa (fields: status; 1 comments)")).toBeInTheDocument();
+  expect(await screen.findByText("Restored Applications aaa (fields: status; 1 item in comments)")).toBeInTheDocument();
   expect(screen.getByText("Status changed by mistake")).toBeInTheDocument();
   expect(screen.getByText("Schedule: turned nightly backups off")).toBeInTheDocument();
   expect(screen.getByText("Started a backup")).toBeInTheDocument();
-  expect(screen.getByText("Undid a restore of user ccc")).toBeInTheDocument();
+  expect(screen.getByText("Undid a restore of Users ccc")).toBeInTheDocument();
 });
 
 test("undo needs an unlocked key", async () => {
@@ -57,24 +57,51 @@ test("undo needs an unlocked key", async () => {
 
 test("undo decrypts the replaced version in the browser and sends it back", async () => {
   backupsApi.activity.mockResolvedValue([restoreEntry]);
-  backupsApi.previous.mockResolvedValue(new ArrayBuffer(4));
+  backupsApi.previous.mockResolvedValue({ records: [{ collection: "applications", recordId: "aaa", previous: btoa("ENCRYPTED") }] });
   decryptText.mockResolvedValue('{"_id":{"$oid":"aaa"},"status":"Rejected"}');
   backupsApi.undo.mockResolvedValue({ undone: true });
   render(<ActivityTab unlocked={unlocked} />);
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
   await screen.findByText("Restore undone.");
-  expect(decryptText).toHaveBeenCalledWith(expect.any(ArrayBuffer), "AGE-SECRET-KEY-1TEST");
-  expect(backupsApi.undo).toHaveBeenCalledWith("act1", '{"_id":{"$oid":"aaa"},"status":"Rejected"}');
+  expect(String.fromCharCode(...decryptText.mock.calls[0][0])).toBe("ENCRYPTED"); // base64 decoded to bytes
+  expect(decryptText.mock.calls[0][1]).toBe("AGE-SECRET-KEY-1TEST");
+  expect(backupsApi.undo).toHaveBeenCalledWith("act1", ['{"_id":{"$oid":"aaa"},"status":"Rejected"}']);
 });
 
 test("undoing a re-created record deletes it without decrypting anything", async () => {
   backupsApi.activity.mockResolvedValue([recreateEntry]);
-  backupsApi.undo.mockResolvedValue({ undone: true, deleted: true });
+  backupsApi.previous.mockResolvedValue({ records: [{ collection: "applications", recordId: "bbb", previous: null }] });
+  backupsApi.undo.mockResolvedValue({ undone: true, deleted: 1 });
   render(<ActivityTab unlocked={unlocked} />);
   fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-  await waitFor(() => expect(backupsApi.undo).toHaveBeenCalledWith("act2", null));
+  await waitFor(() => expect(backupsApi.undo).toHaveBeenCalledWith("act2", [null]));
   expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/deleted again/));
-  expect(backupsApi.previous).not.toHaveBeenCalled();
+  expect(decryptText).not.toHaveBeenCalled();
+});
+
+test("a restore of several records is described and undone as one", async () => {
+  const multi = {
+    _id: "act3",
+    action: "restore",
+    by: "boss@ucsd.edu",
+    at: "2026-11-22T18:00:00.000Z",
+    details: {
+      reason: "Group deleted by accident",
+      records: [
+        { collection: "groups", recordId: "g1", mode: "record", recreated: true },
+        { collection: "rooms", recordId: "r1", mode: "partial", fields: ["name"], items: {} },
+      ],
+    },
+  };
+  backupsApi.activity.mockResolvedValue([multi]);
+  backupsApi.previous.mockResolvedValue({ records: [{ previous: null }, { previous: btoa("OLD-ROOM") }] });
+  decryptText.mockResolvedValue('{"_id":"r1","name":"Old"}');
+  backupsApi.undo.mockResolvedValue({ undone: true, deleted: 1 });
+  render(<ActivityTab unlocked={unlocked} />);
+  expect(await screen.findByText("Restored groups g1 (re-created), rooms r1 (fields: name)")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(backupsApi.undo).toHaveBeenCalledWith("act3", [null, '{"_id":"r1","name":"Old"}']));
+  expect(window.confirm).toHaveBeenCalledWith(expect.stringMatching(/2 records/));
 });
 
 test("nothing happens if the confirmation is declined", async () => {
@@ -87,6 +114,7 @@ test("nothing happens if the confirmation is declined", async () => {
 
 test("shows when a restore was already undone, and server refusals", async () => {
   backupsApi.activity.mockResolvedValue([{ ...restoreEntry, undoneAt: "2026-11-21T19:00:00.000Z", undoneBy: "reg@ucsd.edu" }, { ...recreateEntry }]);
+  backupsApi.previous.mockResolvedValue({ records: [{ previous: null }] });
   backupsApi.undo.mockRejectedValue({ response: { data: { error: "❌ This record changed after the restore, so it can't be undone safely." } } });
   render(<ActivityTab unlocked={unlocked} />);
   expect(await screen.findByText(/Undone by reg@ucsd.edu/)).toBeInTheDocument();

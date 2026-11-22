@@ -4,9 +4,26 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { backupsApi, errorText } from "./backupsApi";
 import { decryptText } from "../../utils/backupCrypto";
+import { collectionLabel } from "../../utils/backupRecords";
 import { styles, btn, formatDateTime } from "./backupStyles";
 
-const COLLECTION_LABELS = { applications: "application", casegroupassignments: "case group assignment", users: "user" };
+// Restore entries list their records; entries from before multi-record restores had one
+const restoredRecords = (d) => d.records || (d.collection ? [{ collection: d.collection, recordId: d.recordId, ...d }] : []);
+
+const describeRecord = (r) => {
+  const what =
+    r.mode === "record"
+      ? r.recreated
+        ? "re-created"
+        : "whole record"
+      : [
+          r.fields && r.fields.length ? `fields: ${r.fields.join(", ")}` : "",
+          ...Object.entries(r.items || {}).map(([path, n]) => `${n} item${n === 1 ? "" : "s"} in ${path}`),
+        ]
+          .filter(Boolean)
+          .join("; ");
+  return `${collectionLabel(r.collection)} ${r.recordId}${what ? ` (${what})` : ""}`;
+};
 
 const describe = (entry) => {
   const d = entry.details || {};
@@ -23,22 +40,10 @@ const describe = (entry) => {
       return "Canceled a scheduled backup";
     case "backup-downloaded":
       return "Downloaded or opened a backup";
-    case "restore": {
-      const what =
-        d.mode === "record"
-          ? d.recreated
-            ? "re-created the whole record"
-            : "the whole record"
-          : [
-              d.fields && d.fields.length ? `fields: ${d.fields.join(", ")}` : "",
-              ...Object.entries(d.items || {}).map(([field, n]) => `${n} ${field}`),
-            ]
-              .filter(Boolean)
-              .join("; ");
-      return `Restored ${COLLECTION_LABELS[d.collection] || d.collection} ${d.recordId} (${what})`;
-    }
+    case "restore":
+      return `Restored ${restoredRecords(d).map(describeRecord).join(", ")}`;
     case "restore-undone":
-      return `Undid a restore of ${COLLECTION_LABELS[d.collection] || d.collection} ${d.recordId}`;
+      return `Undid a restore of ${restoredRecords(d).map((r) => `${collectionLabel(r.collection)} ${r.recordId}`).join(", ")}`;
     default:
       return entry.action;
   }
@@ -63,16 +68,21 @@ const ActivityTab = ({ unlocked }) => {
   }, [load]);
 
   const undo = async (entry) => {
-    const recreated = !entry.previousHash;
-    const question = recreated
-      ? "Undo this restore? The re-created record will be deleted again."
-      : "Undo this restore? The record goes back to how it was just before the restore.";
+    const count = restoredRecords(entry.details || {}).length;
+    const question =
+      count > 1
+        ? `Undo this restore of ${count} records? Each goes back to how it was just before the restore (re-created ones are deleted again), all together.`
+        : "Undo this restore? The record goes back to how it was just before the restore (a re-created record is deleted again).";
     if (!window.confirm(question)) return;
     setUndoing(entry._id);
     setError("");
     setNotice("");
     try {
-      const previous = recreated ? null : await decryptText(await backupsApi.previous(entry._id), unlocked.identity);
+      // The replaced versions are stored encrypted; decrypt each here and send them back
+      const { records } = await backupsApi.previous(entry._id);
+      const previous = await Promise.all(
+        records.map((r) => (r.previous === null ? null : decryptText(Uint8Array.from(atob(r.previous), (c) => c.charCodeAt(0)), unlocked.identity)))
+      );
       await backupsApi.undo(entry._id, previous);
       setNotice("Restore undone.");
       await load();
