@@ -1,21 +1,39 @@
 // Working with decrypted backup records in the browser. Each record arrives as canonical Extended
 // JSON text; that exact text is what gets sent back to restore, so it is kept untouched alongside
-// a readable version for display, search and comparison.
+// a readable version for display, search and comparison. Nothing here is specific to particular
+// collections or fields, so new ones work without changes.
 
-export const RESTORABLE = [
-  { key: "applications", label: "Applications" },
-  { key: "casegroupassignments", label: "Case group assignments" },
-  { key: "users", label: "Users" },
-];
-
-// Arrays whose individual items can be restored, and the date field shown for each item
-export const ITEM_ARRAYS = {
-  applications: { comments: "commentedAt", statusHistory: "changedAt" },
+// Friendlier names for collections we know; any other collection is shown by its own name
+const COLLECTION_LABELS = {
+  applications: "Applications",
+  admins: "Admins",
+  users: "Users",
+  casegroupassignments: "Case group assignments",
+  casegroupbackups: "Case group backups",
+  casegroupeditlogs: "Case group edit logs",
 };
+
+export const collectionLabel = (name) => COLLECTION_LABELS[name] || name;
+
+// Every collection in a decrypted backup with its record count, applications first
+export const collectionsIn = (payload) =>
+  Object.keys(payload?.collections || {})
+    .sort((a, b) => (a === "applications" ? -1 : b === "applications" ? 1 : a.localeCompare(b)))
+    .map((key) => ({ key, label: collectionLabel(key), count: payload.collections[key].length }));
 
 // Matches the server: {"$oid": "..."} -> hex, anything else -> its JSON
 export const idKey = (jsonId) =>
   jsonId && typeof jsonId === "object" && typeof jsonId.$oid === "string" ? jsonId.$oid : JSON.stringify(jsonId);
+
+// Extended JSON wrappers for single values ({"$oid": ...}, {"$date": ...}) as opposed to documents
+const isValueWrapper = (value) => {
+  const keys = Object.keys(value);
+  return keys.length === 1 && keys[0].startsWith("$");
+};
+
+// A nested document (not a list, not a wrapped value like a date or id)
+export const isDocument = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && !isValueWrapper(value);
 
 // Canonical Extended JSON -> plain readable values (ids as hex, dates as ISO strings, numbers as numbers)
 export const toDisplay = (value) => {
@@ -55,14 +73,25 @@ export const getRecords = (payload, collection) =>
     return { id: idKey(json._id), text, json, display: toDisplay(json) };
   });
 
-// A short label for a record in result lists
+const TITLE_FIELDS = ["fullName", "name", "title", "label", "email", "timeSlot"];
+
+// A short label for any record: its name-like field (plus email), or its first few simple fields
 export const recordTitle = (collection, display) => {
-  if (collection === "applications") return `${display.fullName || "(no name)"} · ${display.email || ""}`;
-  if (collection === "casegroupassignments") {
-    return `${display.timeSlot || "?"} · group ${display.groupNumber ?? "?"} · ${display.candidateType || ""}`;
+  const primaryField = TITLE_FIELDS.find((f) => typeof display[f] === "string" && display[f]);
+  if (primaryField) {
+    const email = primaryField !== "email" && typeof display.email === "string" ? ` · ${display.email}` : "";
+    return `${display[primaryField]}${email}`;
   }
-  return display.email || display.name || display._id;
+  const simple = Object.entries(display)
+    .filter(([key, value]) => key !== "_id" && (typeof value === "string" || typeof value === "number"))
+    .slice(0, 3)
+    .map(([key, value]) => `${key}: ${value}`);
+  return simple.length ? simple.join(" · ") : String(display._id);
 };
+
+// The distinct text values of a field across records (e.g. every status), for filters
+export const distinctValues = (records, field) =>
+  [...new Set(records.map((r) => r.display[field]).filter((v) => typeof v === "string" && v))].sort();
 
 const searchableText = (display) =>
   Object.entries(display)
@@ -71,7 +100,7 @@ const searchableText = (display) =>
     .join(" ")
     .toLowerCase();
 
-// Records matching every word of `query` (any field) and, for applications, the status filter
+// Records matching every word of `query` (any field) and, optionally, a status
 export const searchRecords = (records, query = "", { status = "" } = {}) => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return records.filter((record) => {
@@ -82,45 +111,141 @@ export const searchRecords = (records, query = "", { status = "" } = {}) => {
   });
 };
 
-// Field-by-field comparison of a backup record with the live one (null when deleted)
+// Field-by-field comparison of a backup record with the live one (null when deleted), including
+// fields inside nested documents. Rows: { path, depth, backup, live, changed, isDocument, parent }
 export const diffFields = (backupJson, liveJson) => {
-  const fields = new Set([...Object.keys(backupJson), ...Object.keys(liveJson || {})]);
-  fields.delete("_id");
-  return [...fields].sort().map((field) => {
-    const inBackup = field in backupJson;
-    const inLive = Boolean(liveJson) && field in liveJson;
-    return {
-      field,
-      backup: inBackup ? toDisplay(backupJson[field]) : undefined,
-      live: inLive ? toDisplay(liveJson[field]) : undefined,
-      changed: !liveJson || JSON.stringify(backupJson[field]) !== JSON.stringify(liveJson[field]),
-      protected: field === "__v",
-    };
-  });
+  const rows = [];
+  const walk = (backupObj, liveObj, prefix, depth, parent) => {
+    const keys = new Set([...Object.keys(backupObj || {}), ...Object.keys(liveObj || {})]);
+    if (depth === 0) keys.delete("_id");
+    [...keys].sort().forEach((key) => {
+      const path = prefix ? `${prefix}.${key}` : key;
+      const inBackup = Boolean(backupObj) && key in backupObj;
+      const inLive = Boolean(liveObj) && key in liveObj;
+      const b = inBackup ? backupObj[key] : undefined;
+      const l = inLive ? liveObj[key] : undefined;
+      const bothDocs = inBackup && isDocument(b) && (!inLive || isDocument(l));
+      const changed = !liveJson || JSON.stringify(b) !== JSON.stringify(l);
+      rows.push({
+        path,
+        depth,
+        parent,
+        backup: inBackup ? toDisplay(b) : undefined,
+        live: inLive ? toDisplay(l) : undefined,
+        changed,
+        isDocument: bothDocs || (!inBackup && inLive && isDocument(l)),
+      });
+      // look inside nested documents that differ, so single values can be restored
+      if (changed && liveJson && ((inBackup && isDocument(b)) || (inLive && isDocument(l)))) {
+        walk(isDocument(b) ? b : null, isDocument(l) ? l : null, path, depth + 1, path);
+      }
+    });
+  };
+  walk(backupJson, liveJson, "", 0, null);
+  return rows;
 };
 
-// Items (e.g. comments) present in the backup but missing from the live record, per array field
-export const missingItems = (collection, backupJson, liveJson) => {
-  const arrays = ITEM_ARRAYS[collection] || {};
+// Every list (at any depth inside nested documents) whose backup entries have their own _id
+const listsWithIds = (json, prefix = "", found = []) => {
+  Object.entries(json || {}).forEach(([key, value]) => {
+    if (!prefix && key === "_id") return;
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (Array.isArray(value) && value.some((item) => isDocument(item) && item._id !== undefined)) found.push(path);
+    else if (isDocument(value)) listsWithIds(value, path, found);
+  });
+  return found;
+};
+
+const valueAtPath = (json, path) =>
+  path.split(".").reduce((value, key) => (isDocument(value) && key in value ? value[key] : undefined), json);
+
+// Short text describing a list item: its first few simple fields
+export const itemSummary = (item) =>
+  Object.entries(item)
+    .filter(([key, value]) => key !== "_id" && value !== null && typeof value !== "object")
+    .slice(0, 4)
+    .map(([key, value]) => `${key}: ${formatValue(value)}`)
+    .join(" · ") || item._id;
+
+// Items of any list that are missing from the live record, or differ from it, per list path:
+// { path: [{ id, status: "missing" | "changed", item, liveItem }] }
+export const listItemChanges = (backupJson, liveJson) => {
   const result = {};
-  for (const [field, dateField] of Object.entries(arrays)) {
-    const liveIds = new Set(((liveJson && liveJson[field]) || []).filter((i) => i && i._id).map((i) => idKey(i._id)));
-    const missing = (backupJson[field] || [])
-      .filter((item) => item && item._id && !liveIds.has(idKey(item._id)))
-      .map((item) => ({ id: idKey(item._id), date: toDisplay(item[dateField]), item: toDisplay(item) }));
-    if (missing.length) result[field] = missing;
+  if (!liveJson) return result;
+  for (const path of listsWithIds(backupJson)) {
+    const liveList = valueAtPath(liveJson, path);
+    if (liveList !== undefined && !Array.isArray(liveList)) continue;
+    const liveById = new Map(
+      (liveList || []).filter((i) => isDocument(i) && i._id !== undefined).map((i) => [idKey(i._id), i])
+    );
+    const changes = valueAtPath(backupJson, path)
+      .filter((item) => isDocument(item) && item._id !== undefined)
+      .map((item) => {
+        const live = liveById.get(idKey(item._id));
+        if (live && JSON.stringify(live) === JSON.stringify(item)) return null;
+        return { id: idKey(item._id), status: live ? "changed" : "missing", item: toDisplay(item), liveItem: live ? toDisplay(live) : undefined };
+      })
+      .filter(Boolean);
+    if (changes.length) result[path] = changes;
   }
   return result;
 };
 
-// The values an application's status can take, for the search filter
-export const APPLICATION_STATUSES = [
-  "Under Review",
-  "Case Night - Yes",
-  "Case Night - No",
-  "Final Interview - Yes",
-  "Final Interview - No",
-  "Final Interview - Maybe",
-  "Accepted",
-  "Rejected",
-];
+// ---- links between records ----
+
+const recordIndexes = new WeakMap();
+
+// All records of a payload by ObjectId (built once per payload)
+const indexOf = (payload) => {
+  if (!recordIndexes.has(payload)) {
+    const byId = new Map();
+    for (const collection of Object.keys(payload.collections || {})) {
+      for (const record of getRecords(payload, collection)) {
+        if (record.json._id && typeof record.json._id.$oid === "string") byId.set(record.json._id.$oid, { collection, record });
+      }
+    }
+    recordIndexes.set(payload, byId);
+  }
+  return recordIndexes.get(payload);
+};
+
+// ObjectId values a record points to (any field, any depth), ignoring ids of its own list items
+const referencedIds = (value, key = "", found = new Set()) => {
+  if (Array.isArray(value)) value.forEach((v) => referencedIds(v, key, found));
+  else if (value && typeof value === "object") {
+    if (typeof value.$oid === "string" && Object.keys(value).length === 1) {
+      if (key !== "_id") found.add(value.$oid);
+    } else Object.entries(value).forEach(([k, v]) => referencedIds(v, k, found));
+  }
+  return found;
+};
+
+const MAX_LINKS = 25;
+
+// Other records in the same backup that this record points to (e.g. its group, room or applicant),
+// and that point to it (e.g. evaluations of an application): { outgoing, incoming }, each
+// [{ collection, record }]
+export const findLinks = (payload, collection, record) => {
+  const byId = indexOf(payload);
+  const self = record.json._id && record.json._id.$oid;
+  const outgoing = [...referencedIds(record.json)]
+    .filter((oid) => oid !== self && byId.has(oid))
+    .map((oid) => byId.get(oid))
+    .slice(0, MAX_LINKS);
+  const incoming = [];
+  if (self) {
+    const needle = `{"$oid":"${self}"}`;
+    for (const name of Object.keys(payload.collections)) {
+      for (const text of payload.collections[name]) {
+        if (incoming.length >= MAX_LINKS) break;
+        if (!text.includes(needle)) continue;
+        const json = JSON.parse(text);
+        if (json._id && json._id.$oid === self) continue;
+        if (referencedIds(json).has(self)) {
+          incoming.push({ collection: name, record: { id: idKey(json._id), text, json, display: toDisplay(json) } });
+        }
+      }
+    }
+  }
+  return { outgoing, incoming };
+};
