@@ -1,6 +1,6 @@
 # Database Backups
 
-The backend backs up the whole app database every night, encrypts each backup, and stores it in a separate `tcg_backups` database on the same cluster. Super admins manage everything from **Associate page → Backups** (`/admin/backups`): the schedule, manual backups, browsing a decrypted backup, and restoring individual records with undo.
+The backend backs up the whole app database every night, encrypts each backup, and stores it in a separate `tcg_backups` database on the same cluster. Super admins manage everything from **Associate page → Backups** (`/admin/backups`): the schedule, manual backups, browsing a decrypted backup, and restoring any record (or just part of one) with undo.
 
 | | |
 |---|---|
@@ -22,13 +22,15 @@ nightly / "back up now" / one-off
 read every collection ──► gzip JSON ──► encrypt to PUBLIC key ──► tcg_backups.db_backups
                                                                      │
 browser: download ──► decrypt with PRIVATE key (in the browser only) ┘
-        ──► search ──► compare with live record ──► restore record / fields / comments
+        ──► search ──► compare with live record ──► restore record / fields / list items
+                                                     (plus any linked records, all together)
                                                      │
 server: checks the record matches the backup's fingerprint list, then writes it
 ```
 
 - **Scheduler.** Runs inside the backend; there is no separate cron service. If the server was down at the scheduled time, it catches up when it next starts that day. With several server instances, each job still runs once.
-- **Fingerprints.** Each backup stores a sha256 hash of every restorable record, unencrypted. The browser sends back the exact record text, and the server accepts it only if the hash matches. This proves the record came from that backup, even though the server can't decrypt it.
+- **Fingerprints.** Each backup stores a sha256 hash of every record of every collection, unencrypted, in `tcg_backups.db_backup_manifests` (one small document per record, deleted with the backup). The browser sends back the exact record text, and the server accepts it only if the hash matches. This proves the record came from that backup, even though the server can't decrypt it.
+- **Linked records together.** Restoring several records at once (for example a deleted case group assignment and the deleted applicant it points to) happens in one database transaction: all of them are restored, or none are. Undo works the same way.
 - **No silent overwrites.** A restore only goes through if the live record is still exactly what the admin previewed. Otherwise you get "changed since you previewed it".
 - **Undo.** Every restore saves the version it replaced, **encrypted with the public key**. Undo decrypts it in the browser and the server checks its hash. Undo is refused if the record changed again after the restore.
 
@@ -42,7 +44,7 @@ Code:
 
 They **do** cover:
 - a bad script, an accidental delete or bulk edit, or corrupted data
-- rolling back any application, user or case group assignment to any backup in the last 30 days, in whole or field by field
+- rolling back any record of any kind (applications, admins, users, case groups, logs, and any collection added later) to any backup in the last 30 days: whole, field by field, or list item by list item
 
 They **don't** cover the Atlas cluster being deleted or the Atlas account being compromised. The backups live on the same cluster. To guard against that, store backups in a second free cluster (see [Moving backups to another cluster](#moving-backups-to-another-cluster)).
 
@@ -58,7 +60,7 @@ Every collection in the app database, including any added later. Today that's:
 
 This is applicant personal data, which is why it's encrypted before it's stored. Anyone who can read the database, including the app itself, still can't read a backup without the private key.
 
-**Restorable from the portal:** applications, case group assignments and users. **Admins are deliberately not restorable**, so a restore can't give back access that was removed; manage admins on the Manage Admins page. Everything is still in the backup for a full restore.
+**Restorable from the portal:** everything. Every collection, including admins and logs, and any collection or field added in the future. Only super admins can restore, and every restore is logged with a reason. Restoring an admin record can give back access that was removed since the backup, so check the comparison before confirming.
 
 ## One-time setup
 
@@ -108,7 +110,7 @@ Open **Backups → Schedule** as a super admin:
 |---|---|
 | **Schedule** | Stop or start nightly backups and change their time (Pacific). **Back up now** with an optional note. Schedule a one-off for later. See recent jobs, failures and pending runs, and cancel pending ones. Stopping nightly backups doesn't cancel one-offs. |
 | **Backups** | Every stored backup: when, type, who, note, size, record counts, and when it will be deleted. **Download encrypted** saves the file for offline use. **Open** takes you to Browse & restore. |
-| **Browse & restore** | Paste the private key or choose the key file to unlock the opened backup. Then search applications (name, email, phone, any text, status), case group assignments or users, and pick a record to compare with the live version. |
+| **Browse & restore** | Paste the private key or choose the key file to unlock the opened backup. Then pick any kind of record in the backup, search it (any text; a status filter appears where records have statuses), and pick a record to compare with the live version. |
 | **Activity** | Who changed the schedule, requested, canceled or downloaded backups, and every restore with its reason. **Undo** any restore here. Undo needs a backup unlocked in this session, because the replaced version is stored encrypted. |
 
 **About the key:**
@@ -118,18 +120,20 @@ Open **Backups → Schedule** as a super admin:
 
 ### Restoring a record
 
-1. On Browse & restore, find the record and click it. Changed fields are highlighted.
+1. On Browse & restore, find the record and click it. Changed fields are highlighted. Fields inside nested documents (for example single permissions inside `permissions`) get their own indented rows.
 2. Choose what to bring back:
-   - **Restore selected:** tick individual fields (for example `status`) and/or individual missing comments or status-history entries. Everything else stays as it is now.
+   - **Restore selected:** tick individual fields, including nested ones like `permissions.canGrade`. Ticking a nested document covers everything inside it. For any list whose entries have their own id (comments, status history, and lists added later), tick individual entries that are **missing** (put back where they were) or **changed** (reverted). Everything else stays as it is now.
    - **Restore whole record:** replace the live record with the backup version.
    - **Re-create record:** shown when the record was deleted.
-3. Give a reason (it's kept in the activity log) and confirm.
-4. Changed your mind? Use **Activity → Undo**.
+3. **Linked records:** if the record points to other records that are missing from the live database (for example an assignment's applicant), or other missing records point to it, they're listed under "Linked records". Records it points to start ticked. Everything ticked is restored together, or nothing is.
+4. Give a reason (it's kept in the activity log) and confirm.
+5. Changed your mind? Use **Activity → Undo**. It undoes everything that restore did, together.
 
 **Things the page will stop you from doing:**
 - **The record changed since you opened it:** reload and look again.
 - **Re-creating a deleted application** when a new application now uses the same unique value (such as the same email): resolve the duplicate first.
-- **Restoring a kind of record the app no longer stores** (a retired collection): it won't be brought back.
+- **Restoring a kind of record the app no longer stores** (a retired collection): you're asked to confirm first, because it re-creates that collection.
+- **Several records at once on a database without transactions:** Atlas supports them; a standalone local MongoDB doesn't, so restore those records one at a time there.
 - **A whole-record restore that would remove fields added since the backup** (for example after a schema change): the confirmation lists those fields. Usually restore just the fields you need instead.
 
 ## Full database restore (disaster recovery)
@@ -171,13 +175,21 @@ To take a backup from the command line (for example before a risky script), run 
   - `status`, `settings` (GET/PUT)
   - `jobs` (GET/POST), `jobs/:id` (DELETE)
   - `GET /` (list), `:id/download`
-  - `live/:collection/:id`, `restore`
+  - `live/:collection?id=<key>` (also `live/:collection/:id` for ObjectIds), `restore` (`{ backupId, reason, records: [...], allowNewCollections? }`)
   - `activity`, `activity/:id/previous`, `activity/:id/undo`
 - **Backup format (`ejson-gzip+age`):** `{ version: 1, meta: { createdAt, sourceDb, counts, indexes }, collections: { name: [canonical Extended JSON string per record] } }`, gzipped, then age-encrypted.
-- **Making another collection restorable:** add it to `RESTORABLE_COLLECTIONS` in `services/dbBackups/format.js` and to `RESTORABLE` in `frontend/src/utils/backupRecords.js`. If it has arrays of subdocuments that should be restorable item by item, add them to `ITEM_ARRAYS` (also on both sides). New collections are always *backed up* automatically; this list only controls portal restores. Think twice before making permission-like data (admins, grading) restorable.
+- **Record ids:** records are identified by a key: the hex string for ObjectIds, or the canonical Extended JSON of any other `_id` (for example `"global"` with quotes, or `{"$numberInt":"7"}`).
+- **New collections and fields need no backup changes.** Every collection is backed up, fingerprinted and restorable. Any field can be restored, at any depth inside nested documents (but not inside lists, where positions shift). Any list whose entries have an `_id` can be restored entry by entry. Linked records are found by following ObjectId values in both directions. A friendlier name for a new collection can be added to `COLLECTION_LABELS` in `frontend/src/utils/backupRecords.js`.
+- **Restores write directly to MongoDB**, not through Mongoose models, so model hooks, validation and automatic timestamps don't run. Anything that must happen on every change (for example an audit trail entry) needs to account for restores too.
 - **Tests:**
   - Run them with `npm test` in `backend/` and `frontend/`.
-  - Backend tests that need a real MongoDB run only when `BACKUP_TEST_MONGO_URI` is set, for example to a throwaway Docker container: `docker run -d --rm -p 27099:27017 mongo:7`, then `BACKUP_TEST_MONGO_URI=mongodb://localhost:27099 npx jest`. Each run uses fresh databases and drops them.
+  - Backend tests that need a real MongoDB run only when `BACKUP_TEST_MONGO_URI` is set. Use a throwaway single-node replica set, so multi-record transactions are tested too:
+    ```bash
+    docker run -d --rm --name bk-rs -p 27098:27098 mongo:7 --replSet rs0 --port 27098 --bind_ip_all
+    docker exec bk-rs mongosh --port 27098 --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27098"}]})'
+    BACKUP_TEST_MONGO_URI=mongodb://localhost:27098 npx jest
+    ```
+    Each run uses fresh databases and drops them.
   - Real encryption is tested in a child Node process, because Jest can't load the ESM-only `age-encryption` package. The age CLI interop test runs only if `age` is installed.
 - **Node:** needs Node 18 or newer (global `fetch`, `AbortSignal.timeout`).
 
@@ -192,6 +204,7 @@ To take a backup from the command line (for example before a risky script), run 
 | "That private key isn't valid" / "Couldn't decrypt: wrong key" | Use the key matching the server's public key, copied in full (it starts with `AGE-SECRET-KEY-1`) |
 | "This record changed since you previewed it" | Someone edited it meanwhile. Reload the comparison and try again. |
 | "This record changed after the restore, so it can't be undone safely" | Restore the version you want from a backup instead |
+| "Restoring several records together needs a database that supports transactions" | Use Atlas (or a replica set), or restore the records one at a time |
 | `Checksum mismatch` (CLI) | That backup is corrupt. Try the previous one. |
 
 ## Moving backups to another cluster
