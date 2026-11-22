@@ -12,6 +12,7 @@ import { styles, btn } from "./backupStyles";
 import ScheduleTab from "./ScheduleTab";
 import BackupListTab from "./BackupListTab";
 import BrowseRestoreTab from "./BrowseRestoreTab";
+import ActivityTab from "./ActivityTab";
 
 const IDLE_LOCK_MS = 15 * 60 * 1000;
 const TABS = ["Schedule", "Backups", "Browse & restore", "Activity"];
@@ -75,7 +76,7 @@ const BackupsPage = () => {
       }}
     />,
     <BrowseRestoreTab key="browse" backup={openBackup} unlocked={unlocked} onUnlocked={setUnlocked} />,
-    <p key="activity">The activity log is coming next.</p>,
+    <ActivityTab key="activity" unlocked={unlocked} />,
   ];
 
   return (
