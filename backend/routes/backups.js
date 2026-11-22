@@ -59,6 +59,13 @@ const restorableCollection = (name) => {
   return name;
 };
 
+// A collection the app no longer uses (e.g. replaced by new models) must not be revived by a restore
+const liveCollection = async (appDb, name) => {
+  const [exists] = await appDb.listCollections({ name }, { nameOnly: true }).toArray();
+  if (!exists) throw httpError(409, "The app no longer stores this kind of record, so it can't be restored.");
+  return appDb.collection(name);
+};
+
 // Restorable collections all use ObjectId ids
 const recordObjectId = (id) => {
   const _id = store.toObjectId(id);
@@ -176,7 +183,7 @@ const createBackupsRouter = ({
       const manifestHash = await store.getManifestHash(db, backupId, collection, id);
       const backupDoc = restore.verifyBackupRecord({ manifestHash, recordText: record, id });
 
-      const target = getAppDb().collection(collection);
+      const target = await liveCollection(getAppDb(), collection);
       const liveDoc = await target.findOne({ _id: backupDoc._id });
       if (restore.recordHash(liveDoc) !== (expectedLiveHash || null)) {
         throw httpError(409, "This record changed since you previewed it. Reload and try again.");
@@ -232,7 +239,7 @@ const createBackupsRouter = ({
         throw httpError(400, "This restore re-created a deleted record; undoing it deletes the record again.");
       }
 
-      const target = getAppDb().collection(collection);
+      const target = await liveCollection(getAppDb(), collection);
       const live = await target.findOne({ _id: recordObjectId(recordId) });
       if (restore.recordHash(live) !== entry.afterHash) {
         throw httpError(409, "This record changed after the restore, so it can't be undone safely.");

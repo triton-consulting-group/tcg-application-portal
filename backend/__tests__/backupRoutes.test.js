@@ -349,6 +349,14 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect((await appDb.collection("applications").findOne({ _id: appId })).status).toBe("Rejected");
   });
 
+  test("records of a kind the app no longer uses are not revived", async () => {
+    await appDb.collection("applications").drop();
+    const res = await call(app.base, "/restore", { method: "POST", body: await restoreBody({ mode: "record", expectedLiveHash: null }) });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/no longer stores/);
+    expect(await appDb.listCollections({ name: "applications" }).toArray()).toEqual([]);
+  });
+
   test("undo is refused once the record changed again", async () => {
     const { activityId } = await (await call(app.base, "/restore", { method: "POST", body: await restoreBody({ mode: "partial", fields: ["status"] }) })).json();
     await appDb.collection("applications").updateOne({ _id: appId }, { $set: { status: "Accepted" } });
