@@ -386,6 +386,22 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect(await appDb.collection("counters").findOne({ _id: 7 })).toEqual({ _id: 7, value: 3 });
   });
 
+  test("admins are restorable, down to a single nested permission", async () => {
+    const adminId = new ObjectId();
+    const backedUpAdmin = { _id: adminId, email: "officer@ucsd.edu", role: "admin", permissions: { canChangeStatus: true, canGrade: true } };
+    const { manifest } = buildPayload({ sourceDb: "app", collections: [{ name: "admins", docs: [backedUpAdmin] }] });
+    const id = (await store.insertBackup(db, { createdAt: new Date(), sizeBytes: 1, data: Buffer.from("x") }, manifest)).toHexString();
+    await appDb.collection("admins").insertOne({ _id: adminId, email: "officer@ucsd.edu", role: "admin", permissions: { canChangeStatus: false, canGrade: false } });
+
+    const live = await (await call(app.base, `/live/admins/${adminId}`)).json();
+    const res = await call(app.base, "/restore", {
+      method: "POST",
+      body: { backupId: id, collection: "admins", id: adminId.toHexString(), record: serializeRecord(backedUpAdmin), expectedLiveHash: live.hash, reason, mode: "partial", fields: ["permissions.canGrade"] },
+    });
+    expect(res.status).toBe(200);
+    expect((await appDb.collection("admins").findOne({ _id: adminId })).permissions).toEqual({ canChangeStatus: false, canGrade: true });
+  });
+
   test("malformed ids are refused", async () => {
     expect((await call(app.base, `/live/settings?id=${encodeURIComponent('{"$gt":""}')}`)).status).toBe(400);
     expect((await call(app.base, "/live/settings?id=a&id=b")).status).toBe(400);

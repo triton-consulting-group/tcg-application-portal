@@ -3,18 +3,14 @@
 // The browser decrypts the backup and sends back the exact text of one record. The server proves
 // it came from the backup by matching its sha256 against the backup's manifest, then applies one of:
 //   record   replace the whole live record (or re-create it if it was deleted)
-//   partial  set chosen top-level fields, and/or re-add chosen missing array items (comments, ...)
+//   partial  set chosen fields (including nested ones like permissions.canGrade), and/or put back
+//            chosen items of any list whose entries have an _id (comments, scores, members...)
 // Writes are conditional on the live record still matching what the admin previewed, so a record
 // that changed in the meantime is never silently overwritten.
 const format = require("./format");
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
-// Arrays of subdocuments whose individual items can be restored, with the field to keep them sorted by
-const ITEM_ARRAYS = {
-  applications: { comments: "commentedAt", statusHistory: "changedAt" },
-};
-const PROTECTED_FIELDS = ["_id", "__v"];
 const MAX_REASON_LENGTH = 500;
 
 const recordHash = (doc) => (doc ? format.sha256(format.serializeRecord(doc)) : null);
@@ -29,20 +25,77 @@ const verifyBackupRecord = ({ manifestHash, recordText, id }) => {
   return format.parseRecord(recordText);
 };
 
-const sameId = (a, b) => format.idKeyOf(a) === format.idKeyOf(b);
+// Plain embedded documents (not arrays, dates, ObjectIds or other BSON values)
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype;
 
-const validateFields = (fields, backupDoc, liveDoc) => {
-  if (!Array.isArray(fields)) throw httpError(400, "fields must be a list.");
-  for (const field of fields) {
-    if (typeof field !== "string" || !field || /[.$]/.test(field) || PROTECTED_FIELDS.includes(field)) {
-      throw httpError(400, `"${field}" can't be restored on its own.`);
-    }
-    if (!(field in backupDoc) && !(field in liveDoc)) throw httpError(400, `Unknown field "${field}".`);
+// A field path like "permissions.canGrade": dot-separated names, no operators, never the _id
+const parsePath = (path) => {
+  const segments = typeof path === "string" && path ? path.split(".") : [];
+  if (!segments.length || segments.some((seg) => !seg || seg.startsWith("$")) || segments[0] === "_id") {
+    throw httpError(400, `"${path}" can't be restored on its own.`);
   }
+  return segments;
 };
 
-// Builds the write for a restore request; throws a 400/409 for anything not allowed
-const planRestore = ({ collection, mode, backupDoc, liveDoc, fields = [], items = {} }) => {
+// The value at a path; only embedded documents can be walked through (list positions move, so
+// anything inside a list is restored as a whole list or as list items instead)
+const valueAt = (doc, segments, path) => {
+  let current = doc;
+  for (let i = 0; i < segments.length; i++) {
+    if (current === undefined) return { exists: false };
+    if (!isPlainObject(current)) {
+      throw httpError(400, `"${path}" is inside a list; restore the whole list or individual items instead.`);
+    }
+    if (!(segments[i] in current)) return { exists: false };
+    current = current[segments[i]];
+  }
+  return { exists: true, value: current };
+};
+
+const overlaps = (a, b) => a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
+
+// Items in a list are matched by their own _id
+const itemKey = (item) => (isPlainObject(item) && item._id !== undefined ? format.idKeyOf(item) : null);
+
+// The live list with the chosen backup items put back: changed ones replaced in place, missing ones
+// inserted next to the item they followed (or preceded) in the backup
+const mergeItems = (backupItems, liveItems, chosenKeys, path) => {
+  const result = liveItems.slice();
+  const indexOf = (key) => (key === null ? -1 : result.findIndex((item) => itemKey(item) === key));
+  const remaining = new Set(chosenKeys);
+  backupItems.forEach((item, b) => {
+    const key = itemKey(item);
+    if (key === null || !remaining.has(key)) return;
+    remaining.delete(key);
+    const existing = indexOf(key);
+    if (existing >= 0) {
+      if (format.serializeRecord(result[existing]) === format.serializeRecord(item)) {
+        throw httpError(409, `Item ${key} in ${path} already matches the backup.`);
+      }
+      result[existing] = item;
+      return;
+    }
+    let at = -1;
+    for (let j = b - 1; j >= 0 && at < 0; j--) {
+      const pos = indexOf(itemKey(backupItems[j]));
+      if (pos >= 0) at = pos + 1;
+    }
+    for (let j = b + 1; j < backupItems.length && at < 0; j++) {
+      const pos = indexOf(itemKey(backupItems[j]));
+      if (pos >= 0) at = pos;
+    }
+    result.splice(at < 0 ? result.length : at, 0, item);
+  });
+  if (remaining.size) throw httpError(400, `Item ${[...remaining][0]} isn't in the backup's ${path}.`);
+  return result;
+};
+
+// Builds the write for a restore request; throws a 400/409 for anything not allowed.
+//   record   replace the whole record, or re-create it if deleted
+//   partial  `fields`: paths to set from the backup (or unset if the backup didn't have them)
+//            `items`: { listPath: [itemKey...] } list items (matched by _id) to put back or revert
+const planRestore = ({ mode, backupDoc, liveDoc, fields = [], items = {} }) => {
   if (mode === "record") {
     return liveDoc
       ? { kind: "replace", doc: backupDoc, summary: { mode } }
@@ -50,41 +103,49 @@ const planRestore = ({ collection, mode, backupDoc, liveDoc, fields = [], items 
   }
   if (mode !== "partial") throw httpError(400, 'mode must be "record" or "partial".');
   if (!liveDoc) throw httpError(409, "This record no longer exists. Restore the whole record instead.");
-  if (!items || typeof items !== "object" || Array.isArray(items)) throw httpError(400, "items must be an object.");
+  if (!Array.isArray(fields)) throw httpError(400, "fields must be a list.");
+  if (!isPlainObject(items)) throw httpError(400, "items must be an object.");
 
-  validateFields(fields, backupDoc, liveDoc);
   const set = {};
   const unset = {};
-  for (const field of fields) {
-    if (field in backupDoc) set[field] = backupDoc[field];
-    else unset[field] = "";
+  const chosenPaths = [];
+  const claim = (path) => {
+    const clash = chosenPaths.find((other) => overlaps(other, path));
+    if (clash) throw httpError(400, `Choose either "${clash}" or "${path}", not both.`);
+    chosenPaths.push(path);
+  };
+
+  for (const path of fields) {
+    const segments = parsePath(path);
+    claim(path);
+    const inBackup = valueAt(backupDoc, segments, path);
+    const inLive = valueAt(liveDoc, segments, path);
+    if (!inBackup.exists && !inLive.exists) throw httpError(400, `Unknown field "${path}".`);
+    if (inBackup.exists) set[path] = inBackup.value;
+    else unset[path] = "";
   }
 
-  const push = {};
   const itemCounts = {};
-  const arrays = ITEM_ARRAYS[collection] || {};
-  for (const [field, ids] of Object.entries(items)) {
-    if (!(field in arrays)) throw httpError(400, `Items in "${field}" can't be restored individually.`);
-    if (!Array.isArray(ids) || ids.length === 0) continue;
-    if (fields.includes(field)) throw httpError(400, `Choose either the whole "${field}" field or some of its items.`);
-    const backupItems = Array.isArray(backupDoc[field]) ? backupDoc[field] : [];
-    const liveItems = Array.isArray(liveDoc[field]) ? liveDoc[field] : [];
-    const chosen = ids.map((itemId) => {
-      const item = backupItems.find((i) => i && i._id !== undefined && format.idKeyOf(i) === itemId);
-      if (!item) throw httpError(400, `Item ${itemId} isn't in the backup's ${field}.`);
-      if (liveItems.some((live) => live && live._id !== undefined && sameId(live, item))) {
-        throw httpError(409, `Item ${itemId} is already in the live ${field}.`);
-      }
-      return item;
-    });
-    push[field] = { $each: chosen, $sort: { [arrays[field]]: 1 } };
-    itemCounts[field] = chosen.length;
+  for (const [path, keys] of Object.entries(items)) {
+    if (!Array.isArray(keys) || keys.length === 0) continue;
+    const segments = parsePath(path);
+    claim(path);
+    const inBackup = valueAt(backupDoc, segments, path);
+    const inLive = valueAt(liveDoc, segments, path);
+    if (!inBackup.exists || !Array.isArray(inBackup.value)) {
+      throw httpError(400, `"${path}" isn't a list in the backup, so its items can't be restored individually.`);
+    }
+    if (inLive.exists && !Array.isArray(inLive.value)) {
+      throw httpError(400, `"${path}" is no longer a list; restore the whole field instead.`);
+    }
+    if (keys.some((key) => typeof key !== "string")) throw httpError(400, "Item ids must be text.");
+    set[path] = mergeItems(inBackup.value, inLive.exists ? inLive.value : [], keys, path);
+    itemCounts[path] = keys.length;
   }
 
   const update = {};
   if (Object.keys(set).length) update.$set = set;
   if (Object.keys(unset).length) update.$unset = unset;
-  if (Object.keys(push).length) update.$push = push;
   if (!Object.keys(update).length) throw httpError(400, "Choose at least one field or item to restore.");
   return { kind: "update", update, summary: { mode, fields, items: itemCounts } };
 };
@@ -120,7 +181,8 @@ const validateReason = (reason) => {
 };
 
 module.exports = {
-  ITEM_ARRAYS,
+  isPlainObject,
+  mergeItems,
   recordHash,
   verifyBackupRecord,
   planRestore,

@@ -53,27 +53,29 @@ describe("planRestore", () => {
     expect(plan.update).toEqual({ $set: { status: "Case Night - Yes" }, $unset: { note: "" } });
   });
 
-  test("missing comments are re-added in date order", () => {
+  test("missing comments are put back where they were in the backup", () => {
     const plan = planRestore({
       ...base,
       mode: "partial",
       liveDoc,
       items: { comments: [deletedComment._id.toHexString()] },
     });
-    expect(plan.update).toEqual({ $push: { comments: { $each: [deletedComment], $sort: { commentedAt: 1 } } } });
+    expect(plan.update).toEqual({ $set: { comments: [deletedComment, keptComment] } });
     expect(plan.summary).toEqual({ mode: "partial", fields: [], items: { comments: 1 } });
   });
 
   test.each([
     ["no selection", { fields: [] }, 400, /at least one/],
     ["_id", { fields: ["_id"] }, 400, /can't be restored/],
-    ["a nested path", { fields: ["comments.0"] }, 400, /can't be restored/],
+    ["a path inside a list", { fields: ["comments.0"] }, 400, /inside a list/],
     ["an operator", { fields: ["$where"] }, 400, /can't be restored/],
+    ["an empty path segment", { fields: ["profile..x"] }, 400, /can't be restored/],
     ["an unknown field", { fields: ["salary"] }, 400, /Unknown field/],
-    ["a comment already present", { items: { comments: [keptComment._id.toHexString()] } }, 409, /already in the live/],
+    ["a comment that already matches", { items: { comments: [keptComment._id.toHexString()] } }, 409, /already matches/],
     ["a comment not in the backup", { items: { comments: [new ObjectId().toHexString()] } }, 400, /isn't in the backup/],
-    ["items from a non-item field", { items: { email: ["x"] } }, 400, /individually/],
+    ["items of a field that isn't a list", { items: { email: ["x"] } }, 400, /isn't a list/],
     ["a field and its items together", { fields: ["comments"], items: { comments: [deletedComment._id.toHexString()] } }, 400, /either/],
+    ["the same field twice", { fields: ["status", "status"] }, 400, /either/],
   ])("rejects %s", (_label, selection, status, message) => {
     let error;
     try {
@@ -83,6 +85,50 @@ describe("planRestore", () => {
     }
     expect(error).toMatchObject({ status });
     expect(error.message).toMatch(message);
+  });
+
+  describe("nested fields and any list", () => {
+    const adminBackup = {
+      _id: appId,
+      email: "boss@ucsd.edu",
+      permissions: { canGrade: true, canChangeStatus: true, nested: { level: 2 } },
+      scores: [
+        { _id: "s1", judge: "A", score: 4 },
+        { _id: "s2", judge: "B", score: 5 },
+        { _id: "s3", judge: "C", score: 3 },
+      ],
+    };
+    const adminLive = {
+      _id: appId,
+      email: "boss@ucsd.edu",
+      permissions: { canGrade: false, canChangeStatus: true, addedLater: true },
+      scores: [
+        { _id: "s1", judge: "A", score: 1 },
+        { _id: "s3", judge: "C", score: 3 },
+        { _id: "s4", judge: "D", score: 2 },
+      ],
+    };
+    const plan = (selection) => planRestore({ collection: "admins", mode: "partial", backupDoc: adminBackup, liveDoc: adminLive, ...selection });
+
+    test("one nested value is restored without touching its siblings", () => {
+      expect(plan({ fields: ["permissions.canGrade"] }).update).toEqual({ $set: { "permissions.canGrade": true } });
+      expect(plan({ fields: ["permissions.addedLater"] }).update).toEqual({ $unset: { "permissions.addedLater": "" } });
+      expect(plan({ fields: ["permissions.nested.level"] }).update).toEqual({ $set: { "permissions.nested.level": 2 } });
+    });
+
+    test("a nested value and its parent can't both be chosen", () => {
+      expect(() => plan({ fields: ["permissions", "permissions.canGrade"] })).toThrow(/either/);
+    });
+
+    test("items of any list with ids: missing ones go back in backup order, changed ones are reverted", () => {
+      const update = plan({ items: { scores: ['"s2"', '"s1"'] } }).update;
+      expect(update.$set.scores).toEqual([
+        { _id: "s1", judge: "A", score: 4 }, // reverted in place
+        { _id: "s2", judge: "B", score: 5 }, // put back after s1, as in the backup
+        { _id: "s3", judge: "C", score: 3 },
+        { _id: "s4", judge: "D", score: 2 }, // added since the backup, kept
+      ]);
+    });
   });
 
   test("partial restore needs the record to still exist", () => {
