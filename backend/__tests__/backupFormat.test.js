@@ -11,6 +11,7 @@ const {
   parseRecord,
   idKey,
   idKeyOf,
+  parseIdKey,
   sha256,
   recipientError,
   isCollectionName,
@@ -41,6 +42,28 @@ describe("records", () => {
     expect(idKeyOf(application)).toBe("6b022a9346483201b54ab86d");
     expect(idKey("custom")).toBe('"custom"');
     expect(idKeyOf({ _id: "custom" })).toBe('"custom"');
+  });
+});
+
+describe("parseIdKey", () => {
+  test.each([
+    [{ _id: appId }],
+    [{ _id: "global" }],
+    [{ _id: "6b022a9346483201b54ab86d" }], // a string that looks like an ObjectId stays a string
+    [{ _id: 42 }],
+    [{ _id: new Date("2026-01-01T00:00:00Z") }],
+  ])("round-trips the id of %p", (doc) => {
+    const key = idKeyOf(doc);
+    expect(serializeRecord({ _id: parseIdKey(key) })).toBe(serializeRecord(doc));
+  });
+
+  test("tells ObjectId keys and look-alike strings apart", () => {
+    expect(parseIdKey("6b022a9346483201b54ab86d")).toBeInstanceOf(ObjectId);
+    expect(parseIdKey('"6b022a9346483201b54ab86d"')).toBe("6b022a9346483201b54ab86d");
+  });
+
+  test.each([undefined, "", "{not json", '{"$gt":""}', '{"a":1}', 7, ["x"], "x".repeat(2000)])("rejects %p", (key) => {
+    expect(parseIdKey(key)).toBeUndefined();
   });
 });
 

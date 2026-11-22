@@ -41,6 +41,23 @@ const idKey = (jsonId) =>
     ? jsonId.$oid
     : JSON.stringify(jsonId);
 
+// The _id value for a key made by idKey: 24 hex characters are an ObjectId, anything else is the
+// _id's canonical JSON (so a string id that looks like an ObjectId is still quoted and unambiguous).
+// Returns undefined for anything that isn't a valid key.
+const OBJECT_ID_KEY = /^[0-9a-f]{24}$/;
+const parseIdKey = (key) => {
+  if (typeof key !== "string" || !key || key.length > 1024) return undefined;
+  if (OBJECT_ID_KEY.test(key)) return new (require("mongoose").mongo.ObjectId)(key);
+  try {
+    const value = EJSON.parse(key, { relaxed: false });
+    // ids are plain values (string, number, ObjectId...), never query objects like {"$gt": ""}
+    if (value !== null && typeof value === "object" && !value._bsontype && !(value instanceof Date)) return undefined;
+    return value;
+  } catch {
+    return undefined;
+  }
+};
+
 // The same key computed from a live BSON document's _id
 const idKeyOf = (doc) => idKey(EJSON.serialize({ _id: doc._id }, { relaxed: false })._id);
 
@@ -105,6 +122,7 @@ module.exports = {
   parseRecord,
   idKey,
   idKeyOf,
+  parseIdKey,
   buildPayload,
   encodePayload,
   decodePayload,

@@ -358,6 +358,40 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect(await appDb.listCollections({ name: "applications" }).toArray()).toEqual([]);
   });
 
+  test("records with non-ObjectId ids (e.g. a settings document) can be looked up and restored", async () => {
+    const settings = { _id: "global", cycleName: "2026-fall", deadline: new Date("2026-09-14T19:00:00Z") };
+    const counter = { _id: 7, value: 3 };
+    const { manifest } = buildPayload({ sourceDb: "app", collections: [{ name: "settings", docs: [settings] }, { name: "counters", docs: [counter] }] });
+    const id = (await store.insertBackup(db, { createdAt: new Date(), sizeBytes: 1, data: Buffer.from("x") }, manifest)).toHexString();
+    await appDb.collection("settings").deleteMany({});
+    await appDb.collection("settings").insertOne({ _id: "global", cycleName: "2027-winter", deadline: new Date("2027-01-10T19:00:00Z") });
+    await appDb.collection("counters").deleteMany({});
+
+    const live = await (await call(app.base, `/live/settings?id=${encodeURIComponent('"global"')}`)).json();
+    expect(JSON.parse(live.record).cycleName).toBe("2027-winter");
+    const res = await call(app.base, "/restore", {
+      method: "POST",
+      body: { backupId: id, collection: "settings", id: '"global"', record: serializeRecord(settings), expectedLiveHash: live.hash, reason, mode: "partial", fields: ["cycleName"] },
+    });
+    expect(res.status).toBe(200);
+    expect(await appDb.collection("settings").findOne({ _id: "global" })).toMatchObject({ cycleName: "2026-fall", deadline: new Date("2027-01-10T19:00:00Z") });
+
+    await appDb.collection("counters").insertOne({ _id: 99 }); // collection exists, record 7 doesn't
+    const counterKey = JSON.stringify({ $numberInt: "7" });
+    const recreated = await call(app.base, "/restore", {
+      method: "POST",
+      body: { backupId: id, collection: "counters", id: counterKey, record: serializeRecord(counter), expectedLiveHash: null, reason, mode: "record" },
+    });
+    expect(recreated.status).toBe(200);
+    expect(await appDb.collection("counters").findOne({ _id: 7 })).toEqual({ _id: 7, value: 3 });
+  });
+
+  test("malformed ids are refused", async () => {
+    expect((await call(app.base, `/live/settings?id=${encodeURIComponent('{"$gt":""}')}`)).status).toBe(400);
+    expect((await call(app.base, "/live/settings?id=a&id=b")).status).toBe(400);
+    expect((await call(app.base, "/live/settings")).status).toBe(400);
+  });
+
   test("undo is refused once the record changed again", async () => {
     const { activityId } = await (await call(app.base, "/restore", { method: "POST", body: await restoreBody({ mode: "partial", fields: ["status"] }) })).json();
     await appDb.collection("applications").updateOne({ _id: appId }, { $set: { status: "Accepted" } });

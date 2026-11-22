@@ -14,6 +14,7 @@ const {
   serializeRecord,
   parseRecord,
   sha256,
+  parseIdKey,
 } = require("../services/dbBackups/format");
 const restore = require("../services/dbBackups/restore");
 const { encryptForRecipient } = require("../services/dbBackups/crypto");
@@ -67,10 +68,10 @@ const liveCollection = async (appDb, name) => {
   return appDb.collection(name);
 };
 
-// Restorable collections all use ObjectId ids
-const recordObjectId = (id) => {
-  const _id = store.toObjectId(id);
-  if (!_id) throw httpError(400, "Invalid record id.");
+// A record's _id from its key (ObjectId hex, or the canonical JSON of any other id type)
+const recordId = (key) => {
+  const _id = parseIdKey(key);
+  if (_id === undefined) throw httpError(400, "Invalid record id.");
   return _id;
 };
 
@@ -158,15 +159,15 @@ const createBackupsRouter = ({
 
   router.get("/activity", route(async (req, res) => res.json(await store.listActivity(getDb()))));
 
-  // The live version of a record, exactly as the restore check will hash it
-  router.get(
-    "/live/:collection/:id",
-    route(async (req, res) => {
-      const collection = restorableCollection(req.params.collection);
-      const doc = await getAppDb().collection(collection).findOne({ _id: recordObjectId(req.params.id) });
-      res.json({ record: doc ? serializeRecord(doc) : null, hash: restore.recordHash(doc) });
-    })
-  );
+  // The live version of a record, exactly as the restore check will hash it. The id goes in the
+  // query string (?id=<key>) so ids of any type work; /live/:collection/:id still works for ObjectIds.
+  const sendLive = route(async (req, res) => {
+    const collection = restorableCollection(req.params.collection);
+    const doc = await getAppDb().collection(collection).findOne({ _id: recordId(req.params.id ?? req.query.id) });
+    res.json({ record: doc ? serializeRecord(doc) : null, hash: restore.recordHash(doc) });
+  });
+  router.get("/live/:collection", sendLive);
+  router.get("/live/:collection/:id", sendLive);
 
   router.post(
     "/restore",
@@ -176,8 +177,7 @@ const createBackupsRouter = ({
       const { backupId, id, record, mode, fields, items, expectedLiveHash } = req.body || {};
       const collection = restorableCollection(req.body?.collection);
       const reason = restore.validateReason(req.body?.reason);
-      if (typeof id !== "string") throw httpError(400, "Invalid record id.");
-      recordObjectId(id);
+      recordId(id);
 
       const db = getDb();
       const manifestHash = await store.getManifestHash(db, backupId, collection, id);
@@ -225,7 +225,7 @@ const createBackupsRouter = ({
       const db = getDb();
       const entry = await store.getActivity(db, req.params.id);
       if (!entry || entry.action !== "restore") throw httpError(404, "Restore not found.");
-      const { collection, recordId } = entry.details;
+      const { collection } = entry.details;
 
       // The browser sends back the decrypted earlier version; it must match what was stored
       const previousText = req.body?.previous ?? null;
@@ -240,7 +240,7 @@ const createBackupsRouter = ({
       }
 
       const target = await liveCollection(getAppDb(), collection);
-      const live = await target.findOne({ _id: recordObjectId(recordId) });
+      const live = await target.findOne({ _id: recordId(entry.details.recordId) });
       if (restore.recordHash(live) !== entry.afterHash) {
         throw httpError(409, "This record changed after the restore, so it can't be undone safely.");
       }
@@ -258,7 +258,7 @@ const createBackupsRouter = ({
       await store.logActivity(db, {
         action: "restore-undone",
         by: by(req),
-        details: { activityId: entry._id, collection, recordId },
+        details: { activityId: entry._id, collection, recordId: entry.details.recordId },
       });
       res.json({ undone: true, deleted: !previousDoc });
     })
