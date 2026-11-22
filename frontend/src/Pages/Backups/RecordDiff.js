@@ -1,90 +1,131 @@
-// Side-by-side backup vs live record, with whole-record, per-field and per-item restore.
-// Restores go through a confirmation step that needs a reason; every restore can be undone
-// from the Activity tab.
+// Side-by-side backup vs live record for any kind of record: restore the whole record, single
+// fields (including ones inside nested documents), or single items of any list. Linked records
+// that are missing from the live database (e.g. the group and room an evaluation points to) can be
+// restored in the same step. Every restore needs a reason and can be undone from the Activity tab.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { backupsApi, errorText } from "./backupsApi";
-import { diffFields, missingItems, formatValue } from "../../utils/backupRecords";
+import {
+  diffFields,
+  listItemChanges,
+  findLinks,
+  formatValue,
+  itemSummary,
+  recordTitle,
+  collectionLabel,
+} from "../../utils/backupRecords";
 import { styles, btn, formatDateTime } from "./backupStyles";
 
-const ITEM_LABELS = { comments: "comments", statusHistory: "status history entries" };
-
-const itemSummary = (field, entry) =>
-  field === "comments"
-    ? `"${entry.item.comment}" by ${entry.item.adminName || entry.item.commentedBy || "unknown"}`
-    : `${entry.item.status} by ${entry.item.changedBy || "unknown"}${entry.item.notes ? ` (${entry.item.notes})` : ""}`;
+const linkKey = (link) => `${link.collection}\u0000${link.record.id}`;
+const isWithin = (path, ancestor) => path === ancestor || path.startsWith(`${ancestor}.`);
 
 const Value = ({ value }) => (
   <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word", fontFamily: "inherit" }}>{formatValue(value)}</pre>
 );
 
-const RecordDiff = ({ backup, collection, record }) => {
+const RecordDiff = ({ backup, payload, collection, record }) => {
   const [live, setLive] = useState(null); // { record, hash, json }
+  const [linkStatus, setLinkStatus] = useState(null); // { [linkKey]: true if missing live }
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [fields, setFields] = useState([]);
   const [items, setItems] = useState({});
+  const [chosenLinks, setChosenLinks] = useState([]);
   const [confirming, setConfirming] = useState(null); // { mode, label }
+  const [missingCollection, setMissingCollection] = useState(null);
   const [reason, setReason] = useState("");
   const [working, setWorking] = useState(false);
 
-  const loadLive = useCallback(async () => {
+  const links = useMemo(() => (payload ? findLinks(payload, collection, record) : { outgoing: [], incoming: [] }), [payload, collection, record]);
+
+  const load = useCallback(async () => {
     try {
       const data = await backupsApi.live(collection, record.id);
       setLive({ ...data, json: data.record ? JSON.parse(data.record) : null });
+      const all = [...links.outgoing, ...links.incoming];
+      const states = await Promise.all(
+        all.map(async (link) => [linkKey(link), (await backupsApi.live(link.collection, link.record.id)).record === null])
+      );
+      const status = Object.fromEntries(states);
+      setLinkStatus(status);
+      // Records this one points to are needed for it to make sense, so they start ticked
+      setChosenLinks(links.outgoing.filter((link) => status[linkKey(link)]).map(linkKey));
     } catch (err) {
       setError(errorText(err, "Couldn't load the live record."));
     }
-  }, [collection, record.id]);
+  }, [collection, record.id, links]);
 
   useEffect(() => {
-    loadLive();
-  }, [loadLive]);
+    load();
+  }, [load]);
 
   const diff = useMemo(() => (live ? diffFields(record.json, live.json) : []), [live, record.json]);
-  const missing = useMemo(() => (live?.json ? missingItems(collection, record.json, live.json) : {}), [live, collection, record.json]);
+  const itemChanges = useMemo(() => (live?.json ? listItemChanges(record.json, live.json) : {}), [live, record.json]);
+  const missingLinks = useMemo(() => {
+    if (!linkStatus) return { outgoing: [], incoming: [] };
+    const missing = (list) => list.filter((link) => linkStatus[linkKey(link)]);
+    return { outgoing: missing(links.outgoing), incoming: missing(links.incoming) };
+  }, [links, linkStatus]);
 
-  const toggleField = (field) => {
-    setFields((current) => (current.includes(field) ? current.filter((f) => f !== field) : [...current, field]));
-    setItems((current) => ({ ...current, [field]: [] }));
-  };
-  const toggleItem = (field, id) =>
-    setItems((current) => {
-      const list = current[field] || [];
-      return { ...current, [field]: list.includes(id) ? list.filter((i) => i !== id) : [...list, id] };
-    });
-
+  const deleted = live && !live.json;
   const chosenItems = Object.fromEntries(Object.entries(items).filter(([, ids]) => ids.length));
   const itemCount = Object.values(chosenItems).reduce((n, ids) => n + ids.length, 0);
-  const deleted = live && !live.json;
-  const changedCount = diff.filter((d) => d.changed && !d.protected).length;
+  const changedTopLevel = diff.filter((d) => d.depth === 0 && d.changed).length;
   // Fields added to the live record since the backup (e.g. after a schema change) that a
   // whole-record restore would remove
-  const newerFields = deleted ? [] : diff.filter((d) => d.backup === undefined && d.live !== undefined && !d.protected).map((d) => d.field);
+  const newerFields = deleted ? [] : diff.filter((d) => d.depth === 0 && d.backup === undefined && d.live !== undefined).map((d) => d.path);
+  const selectedLinks = [...missingLinks.outgoing, ...missingLinks.incoming].filter((link) => chosenLinks.includes(linkKey(link)));
 
-  const restore = async () => {
+  const fieldCovered = (path) => fields.some((f) => f !== path && isWithin(path, f));
+  const toggleField = (path) => {
+    setFields((current) =>
+      current.includes(path) ? current.filter((f) => f !== path) : [...current.filter((f) => !isWithin(f, path)), path]
+    );
+    setItems((current) => Object.fromEntries(Object.entries(current).filter(([listPath]) => !isWithin(listPath, path))));
+  };
+  const toggleItem = (path, id) =>
+    setItems((current) => {
+      const list = current[path] || [];
+      return { ...current, [path]: list.includes(id) ? list.filter((i) => i !== id) : [...list, id] };
+    });
+  const toggleLink = (key) => setChosenLinks((current) => (current.includes(key) ? current.filter((k) => k !== key) : [...current, key]));
+
+  const restore = async (allowNewCollections = false) => {
     setWorking(true);
     setError("");
     try {
-      const body = {
-        backupId: backup._id,
+      const main = {
         collection,
         id: record.id,
         record: record.text,
         expectedLiveHash: live.hash,
-        reason,
         mode: confirming.mode,
         ...(confirming.mode === "partial" ? { fields, items: chosenItems } : {}),
       };
-      await backupsApi.restore(body);
-      setNotice(`Restored (${confirming.label}). You can undo this from the Activity tab.`);
+      const linked = selectedLinks.map((link) => ({
+        collection: link.collection,
+        id: link.record.id,
+        record: link.record.text,
+        expectedLiveHash: null,
+        mode: "record",
+      }));
+      await backupsApi.restore({ backupId: backup._id, reason, records: [main, ...linked], allowNewCollections });
+      setNotice(
+        `Restored (${confirming.label}${linked.length ? ` and ${linked.length} linked record${linked.length === 1 ? "" : "s"}` : ""}). You can undo this from the Activity tab.`
+      );
       setConfirming(null);
+      setMissingCollection(null);
       setReason("");
       setFields([]);
       setItems({});
-      await loadLive();
+      await load();
     } catch (err) {
-      setError(errorText(err, "The restore failed."));
-      if (err?.response?.status === 409) await loadLive();
+      const data = err?.response?.data;
+      if (data?.code === "collection-missing") {
+        setMissingCollection(data.collection);
+      } else {
+        setError(errorText(err, "The restore failed."));
+        if (err?.response?.status === 409) await load();
+      }
     } finally {
       setWorking(false);
     }
@@ -99,6 +140,19 @@ const RecordDiff = ({ backup, collection, record }) => {
     .filter(Boolean)
     .join(" and ");
 
+  const linkList = (title, list) =>
+    list.length > 0 && (
+      <div>
+        <strong>{title}</strong>
+        {list.map((link) => (
+          <label key={linkKey(link)} style={{ display: "block", padding: "4px 0" }}>
+            <input type="checkbox" checked={chosenLinks.includes(linkKey(link))} onChange={() => toggleLink(linkKey(link))} />{" "}
+            {collectionLabel(link.collection)}: {recordTitle(link.collection, link.record.display)}
+          </label>
+        ))}
+      </div>
+    );
+
   return (
     <section style={styles.card} aria-label="Compare and restore">
       <h2 style={styles.cardTitle}>Compare with the live record</h2>
@@ -106,7 +160,7 @@ const RecordDiff = ({ backup, collection, record }) => {
       {notice && <div style={styles.notice}>{notice}</div>}
       {deleted ? (
         <div style={styles.warning}>This record no longer exists in the live database. You can re-create it from the backup.</div>
-      ) : changedCount === 0 && !Object.keys(missing).length ? (
+      ) : changedTopLevel === 0 ? (
         <div style={styles.notice}>The live record matches this backup. Nothing to restore.</div>
       ) : null}
 
@@ -121,47 +175,69 @@ const RecordDiff = ({ backup, collection, record }) => {
             </tr>
           </thead>
           <tbody>
-            {diff.map((d) => (
-              <tr key={d.field} style={d.changed ? { background: "#fff8e1" } : undefined}>
-                <td style={styles.td}>
-                  {d.changed && !d.protected && !deleted && (
-                    <input
-                      type="checkbox"
-                      aria-label={`Restore ${d.field}`}
-                      checked={fields.includes(d.field)}
-                      onChange={() => toggleField(d.field)}
-                    />
-                  )}
-                </td>
-                <td style={{ ...styles.td, fontWeight: d.changed ? "bold" : "normal" }}>{d.field}</td>
-                <td style={styles.td}>
-                  <Value value={d.backup} />
-                </td>
-                <td style={styles.td}>{deleted ? "—" : <Value value={d.live} />}</td>
-              </tr>
-            ))}
+            {diff.map((d) => {
+              const covered = fieldCovered(d.path);
+              const name = d.depth ? d.path.slice(d.parent.length + 1) : d.path;
+              return (
+                <tr key={d.path} style={d.changed ? { background: "#fff8e1" } : undefined}>
+                  <td style={styles.td}>
+                    {d.changed && !deleted && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Restore ${d.path}`}
+                        disabled={covered || Boolean(chosenItems[d.path])}
+                        checked={covered || fields.includes(d.path)}
+                        onChange={() => toggleField(d.path)}
+                      />
+                    )}
+                  </td>
+                  <td style={{ ...styles.td, paddingLeft: `${8 + d.depth * 20}px`, fontWeight: d.changed ? "bold" : "normal" }}>
+                    {d.depth ? "↳ " : ""}
+                    {name}
+                  </td>
+                  <td style={styles.td}>{d.isDocument && d.changed && !deleted ? <span style={styles.muted}>see below</span> : <Value value={d.backup} />}</td>
+                  <td style={styles.td}>
+                    {deleted ? "—" : d.isDocument && d.changed ? <span style={styles.muted}>see below</span> : <Value value={d.live} />}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
-      {Object.entries(missing).map(([field, entries]) => (
-        <fieldset key={field} style={{ border: "1px solid #dee2e6", borderRadius: "6px", marginTop: "12px" }}>
-          <legend>
-            {entries.length} {ITEM_LABELS[field] || field} in the backup but not live
-          </legend>
-          {entries.map((entry) => (
-            <label key={entry.id} style={{ display: "block", padding: "4px 0" }}>
-              <input
-                type="checkbox"
-                disabled={fields.includes(field)}
-                checked={(items[field] || []).includes(entry.id)}
-                onChange={() => toggleItem(field, entry.id)}
-              />{" "}
-              {formatDateTime(entry.date)}: {itemSummary(field, entry)}
-            </label>
-          ))}
+      {Object.entries(itemChanges).map(([path, entries]) => {
+        const listChosen = fields.some((f) => isWithin(path, f));
+        return (
+          <fieldset key={path} style={{ border: "1px solid #dee2e6", borderRadius: "6px", marginTop: "12px" }}>
+            <legend>
+              {entries.length} item{entries.length === 1 ? "" : "s"} in "{path}" differ from the backup
+            </legend>
+            {entries.map((entry) => (
+              <label key={entry.id} style={{ display: "block", padding: "4px 0" }}>
+                <input
+                  type="checkbox"
+                  disabled={listChosen}
+                  checked={listChosen || (items[path] || []).includes(entry.id)}
+                  onChange={() => toggleItem(path, entry.id)}
+                />{" "}
+                <span style={styles.badge(entry.status === "missing" ? "#dc3545" : "#fd7e14")}>
+                  {entry.status === "missing" ? "missing" : "changed"}
+                </span>{" "}
+                {itemSummary(entry.item)}
+              </label>
+            ))}
+          </fieldset>
+        );
+      })}
+
+      {(missingLinks.outgoing.length > 0 || missingLinks.incoming.length > 0) && (
+        <fieldset style={{ border: "1px solid #dee2e6", borderRadius: "6px", marginTop: "12px" }} aria-label="Linked records">
+          <legend>Linked records missing from the live database (restored together with this one)</legend>
+          {linkList("This record points to:", missingLinks.outgoing)}
+          {linkList("These point to this record:", missingLinks.incoming)}
         </fieldset>
-      ))}
+      )}
 
       {!confirming && (
         <div style={{ ...styles.row, marginTop: "12px" }}>
@@ -175,8 +251,8 @@ const RecordDiff = ({ backup, collection, record }) => {
             </button>
           )}
           <button
-            style={btn(deleted ? "success" : "danger", { disabled: !deleted && changedCount === 0 })}
-            disabled={!deleted && changedCount === 0}
+            style={btn(deleted ? "success" : "danger", { disabled: !deleted && changedTopLevel === 0 })}
+            disabled={!deleted && changedTopLevel === 0}
             onClick={() =>
               setConfirming({ mode: "record", label: deleted ? "re-created the whole record" : "replaced the whole record" })
             }
@@ -197,28 +273,49 @@ const RecordDiff = ({ backup, collection, record }) => {
                     newerFields.length ? ` Fields added since this backup will be removed: ${newerFields.join(", ")}.` : ""
                   }`
               : `restore ${confirming.label} from the backup. Everything else stays as it is now.`}
+            {selectedLinks.length > 0 &&
+              ` Also re-create ${selectedLinks.length} linked record${selectedLinks.length === 1 ? "" : "s"}; all of them are restored together or not at all.`}
           </p>
-          <label htmlFor="restore-reason">Reason (kept in the activity log)</label>
-          <textarea
-            id="restore-reason"
-            style={{ ...styles.input, display: "block", width: "100%", boxSizing: "border-box", margin: "6px 0" }}
-            rows={2}
-            maxLength={500}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-          <div style={styles.row}>
-            <button
-              style={btn("danger", { disabled: working || reason.trim().length < 3 })}
-              disabled={working || reason.trim().length < 3}
-              onClick={restore}
-            >
-              {working ? "Restoring..." : "Confirm restore"}
-            </button>
-            <button style={btn("secondary")} disabled={working} onClick={() => setConfirming(null)}>
-              Cancel
-            </button>
-          </div>
+          {missingCollection ? (
+            <div>
+              <p>
+                The app no longer stores "{missingCollection}" records. Restoring anyway re-creates that collection. Only do this if
+                you're sure the app should have them again.
+              </p>
+              <div style={styles.row}>
+                <button style={btn("danger", { disabled: working })} disabled={working} onClick={() => restore(true)}>
+                  Restore anyway
+                </button>
+                <button style={btn("secondary")} disabled={working} onClick={() => setMissingCollection(null)}>
+                  Go back
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <label htmlFor="restore-reason">Reason (kept in the activity log)</label>
+              <textarea
+                id="restore-reason"
+                style={{ ...styles.input, display: "block", width: "100%", boxSizing: "border-box", margin: "6px 0" }}
+                rows={2}
+                maxLength={500}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <div style={styles.row}>
+                <button
+                  style={btn("danger", { disabled: working || reason.trim().length < 3 })}
+                  disabled={working || reason.trim().length < 3}
+                  onClick={() => restore(false)}
+                >
+                  {working ? "Restoring..." : "Confirm restore"}
+                </button>
+                <button style={btn("secondary")} disabled={working} onClick={() => setConfirming(null)}>
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
     </section>

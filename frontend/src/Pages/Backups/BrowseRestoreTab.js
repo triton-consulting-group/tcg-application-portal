@@ -2,7 +2,7 @@
 import React, { useMemo, useState } from "react";
 import { backupsApi, errorText } from "./backupsApi";
 import { decryptBackup, readIdentity } from "../../utils/backupCrypto";
-import { RESTORABLE, APPLICATION_STATUSES, getRecords, searchRecords, recordTitle } from "../../utils/backupRecords";
+import { collectionsIn, distinctValues, getRecords, searchRecords, recordTitle } from "../../utils/backupRecords";
 import { styles, btn, formatDateTime } from "./backupStyles";
 import RecordDiff from "./RecordDiff";
 
@@ -94,9 +94,11 @@ const BrowseRestoreTab = ({ backup, unlocked, onUnlocked }) => {
     () => (isUnlocked ? getRecords(unlocked.payload, collection) : []),
     [isUnlocked, unlocked, collection]
   );
+  // A status filter appears for any kind of record that has statuses
+  const statuses = useMemo(() => distinctValues(records, "status"), [records]);
   const results = useMemo(
-    () => searchRecords(records, query, { status: collection === "applications" ? status : "" }),
-    [records, query, status, collection]
+    () => searchRecords(records, query, { status: statuses.includes(status) ? status : "" }),
+    [records, query, status, statuses]
   );
   const selected = records.find((r) => r.id === selectedId) || null;
 
@@ -117,9 +119,9 @@ const BrowseRestoreTab = ({ backup, unlocked, onUnlocked }) => {
               setSelectedId(null);
             }}
           >
-            {RESTORABLE.filter((c) => Array.isArray(unlocked.payload.collections[c.key])).map((c) => (
+            {collectionsIn(unlocked.payload).map((c) => (
               <option key={c.key} value={c.key}>
-                {c.label} ({(unlocked.payload.collections[c.key] || []).length})
+                {c.label} ({c.count})
               </option>
             ))}
           </select>
@@ -130,10 +132,10 @@ const BrowseRestoreTab = ({ backup, unlocked, onUnlocked }) => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {collection === "applications" && (
+          {statuses.length > 0 && (
             <select aria-label="Status filter" style={styles.input} value={status} onChange={(e) => setStatus(e.target.value)}>
               <option value="">Any status</option>
-              {APPLICATION_STATUSES.map((s) => (
+              {statuses.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -167,7 +169,9 @@ const BrowseRestoreTab = ({ backup, unlocked, onUnlocked }) => {
           ))}
         </ul>
       </section>
-      {selected && <RecordDiff key={selected.id} backup={backup} collection={collection} record={selected} />}
+      {selected && (
+        <RecordDiff key={`${collection}:${selected.id}`} backup={backup} payload={unlocked.payload} collection={collection} record={selected} />
+      )}
     </div>
   );
 };

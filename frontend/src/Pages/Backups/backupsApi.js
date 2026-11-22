@@ -19,10 +19,13 @@ export const backupsApi = {
   cancelJob: (id) => request("delete", `/jobs/${id}`),
   list: () => request("get", "/"),
   download: (id) => request("get", `/${id}/download`, { responseType: "arraybuffer" }),
-  live: (collection, id) => request("get", `/live/${collection}/${id}`),
+  // ids of any type go in the query string, as the key the backup uses
+  live: (collection, id) => request("get", `/live/${encodeURIComponent(collection)}?id=${encodeURIComponent(id)}`),
   restore: (body) => request("post", "/restore", { data: body }),
   activity: () => request("get", "/activity"),
-  previous: (activityId) => request("get", `/activity/${activityId}/previous`, { responseType: "arraybuffer" }),
+  // { records: [{ collection, recordId, previous: base64 | null }] }
+  previous: (activityId) => request("get", `/activity/${activityId}/previous`),
+  // `previous`: the decrypted earlier versions, one per restored record (null for re-created ones)
   undo: (activityId, previous) => request("post", `/activity/${activityId}/undo`, { data: { previous } }),
 };
 

@@ -103,14 +103,19 @@ describe("search and restore", () => {
     await screen.findByText(/Restored \(1 field: status and 1 item\)/);
     expect(backupsApi.restore).toHaveBeenCalledWith({
       backupId: "b1",
-      collection: "applications",
-      id: "aaaaaaaaaaaaaaaaaaaaaaaa",
-      record: JSON.stringify(adaJson),
-      expectedLiveHash: "live-hash",
       reason: "Status changed by mistake",
-      mode: "partial",
-      fields: ["status"],
-      items: { comments: ["cccccccccccccccccccccccc"] },
+      allowNewCollections: false,
+      records: [
+        {
+          collection: "applications",
+          id: "aaaaaaaaaaaaaaaaaaaaaaaa",
+          record: JSON.stringify(adaJson),
+          expectedLiveHash: "live-hash",
+          mode: "partial",
+          fields: ["status"],
+          items: { comments: ["cccccccccccccccccccccccc"] },
+        },
+      ],
     });
   });
 
@@ -127,7 +132,7 @@ describe("search and restore", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
     await waitFor(() =>
       expect(backupsApi.restore).toHaveBeenCalledWith(
-        expect.objectContaining({ mode: "record", id: "bbbbbbbbbbbbbbbbbbbbbbbb", expectedLiveHash: null })
+        expect.objectContaining({ records: [expect.objectContaining({ mode: "record", id: "bbbbbbbbbbbbbbbbbbbbbbbb", expectedLiveHash: null })] })
       )
     );
   });
@@ -162,4 +167,110 @@ test("hides record types the backup doesn't contain", () => {
   const older = { ...payload, collections: rest };
   render(<BrowseRestoreTab backup={backup} unlocked={{ backup, identity: KEY, payload: older }} onUnlocked={() => {}} />);
   expect(within(screen.getByLabelText("Record type")).getAllByRole("option").map((o) => o.value)).toEqual(["applications", "users"]);
+});
+
+describe("any kind of record", () => {
+  const oid = (hex) => ({ $oid: hex });
+  const roomId = "a".repeat(24);
+  const groupId = "b".repeat(24);
+  const room = { _id: oid(roomId), name: "Center 101" };
+  const group = {
+    _id: oid(groupId),
+    number: 3,
+    roomId: oid(roomId),
+    settings: { visible: true, color: "blue" },
+    scores: [{ _id: "s1", judge: "A", score: 4 }, { _id: "s2", judge: "B", score: 5 }],
+  };
+  const linkedPayload = {
+    version: 1,
+    meta: {},
+    collections: { groups: [JSON.stringify(group)], rooms: [JSON.stringify(room)], admins: [] },
+  };
+  const open = () => {
+    render(<BrowseRestoreTab backup={backup} unlocked={{ backup, identity: KEY, payload: linkedPayload }} onUnlocked={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Record type"), { target: { value: "groups" } });
+    fireEvent.click(screen.getByRole("button", { name: /number: 3/ }));
+  };
+  const confirmWith = async (reasonText) => {
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: reasonText } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm restore" }));
+  };
+
+  test("lists every collection in the backup", () => {
+    render(<BrowseRestoreTab backup={backup} unlocked={{ backup, identity: KEY, payload: linkedPayload }} onUnlocked={() => {}} />);
+    expect(within(screen.getByLabelText("Record type")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Admins (0)",
+      "groups (1)",
+      "rooms (1)",
+    ]);
+  });
+
+  test("restores one nested value and one changed list item", async () => {
+    const liveGroup = { ...group, settings: { visible: false, color: "blue" }, scores: [{ _id: "s1", judge: "A", score: 1 }, group.scores[1]] };
+    backupsApi.live.mockImplementation(async (collection) =>
+      collection === "groups" ? { record: JSON.stringify(liveGroup), hash: "g-hash" } : { record: JSON.stringify(room), hash: "r-hash" }
+    );
+    backupsApi.restore.mockResolvedValue({ activityId: "a1" });
+    open();
+    fireEvent.click(await screen.findByLabelText("Restore settings.visible"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /changed.*judge: A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore selected" }));
+    await confirmWith("Wrong settings saved");
+    await waitFor(() =>
+      expect(backupsApi.restore).toHaveBeenCalledWith(
+        expect.objectContaining({
+          records: [expect.objectContaining({ collection: "groups", mode: "partial", fields: ["settings.visible"], items: { scores: ['"s1"'] } })],
+        })
+      )
+    );
+  });
+
+  test("choosing a nested document covers everything inside it", async () => {
+    const liveGroup = { ...group, settings: { visible: false, color: "red" } };
+    backupsApi.live.mockImplementation(async (collection) =>
+      collection === "groups" ? { record: JSON.stringify(liveGroup), hash: "g" } : { record: JSON.stringify(room), hash: "r" }
+    );
+    open();
+    fireEvent.click(await screen.findByLabelText("Restore settings.color"));
+    fireEvent.click(screen.getByLabelText("Restore settings"));
+    expect(screen.getByLabelText("Restore settings.color")).toBeDisabled();
+    expect(screen.getByLabelText("Restore settings.color")).toBeChecked();
+  });
+
+  test("offers linked records missing from the live database and restores them together", async () => {
+    backupsApi.live.mockImplementation(async (collection) =>
+      collection === "groups" ? { record: null, hash: null } : { record: null, hash: null }
+    );
+    backupsApi.restore.mockResolvedValue({ activityId: "a2" });
+    open();
+    const linkedBox = await screen.findByRole("group", { name: "Linked records" });
+    const roomBox = within(linkedBox).getByRole("checkbox", { name: /rooms: Center 101/ });
+    expect(roomBox).toBeChecked(); // records it points to start ticked
+    fireEvent.click(screen.getByRole("button", { name: "Re-create record" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Also re-create 1 linked record");
+    await confirmWith("Group deleted by accident");
+    await waitFor(() =>
+      expect(backupsApi.restore).toHaveBeenCalledWith(
+        expect.objectContaining({
+          records: [
+            expect.objectContaining({ collection: "groups", mode: "record" }),
+            { collection: "rooms", id: roomId, record: JSON.stringify(room), expectedLiveHash: null, mode: "record" },
+          ],
+        })
+      )
+    );
+    expect(await screen.findByText(/and 1 linked record/)).toBeInTheDocument();
+  });
+
+  test("asks before re-creating a collection the app no longer has", async () => {
+    backupsApi.live.mockResolvedValue({ record: null, hash: null });
+    backupsApi.restore
+      .mockRejectedValueOnce({ response: { status: 409, data: { error: "❌ no longer stores", code: "collection-missing", collection: "groups" } } })
+      .mockResolvedValueOnce({ activityId: "a3" });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Re-create record" }));
+    await confirmWith("Bring the old groups back");
+    fireEvent.click(await screen.findByRole("button", { name: "Restore anyway" }));
+    await waitFor(() => expect(backupsApi.restore).toHaveBeenLastCalledWith(expect.objectContaining({ allowNewCollections: true })));
+  });
 });
