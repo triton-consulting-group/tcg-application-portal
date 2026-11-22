@@ -97,7 +97,7 @@ const logActivity = (db, { action, by, details = {}, at = new Date(), ...extra }
   collections(db).activity.insertOne({ action, by, at, details, ...extra });
 
 const listActivity = (db, limit = 100) =>
-  collections(db).activity.find({}, { projection: { previous: 0 } }).sort({ at: -1 }).limit(limit).toArray();
+  collections(db).activity.find({}, { projection: { previous: 0, "records.previous": 0 } }).sort({ at: -1 }).limit(limit).toArray();
 
 const getActivity = (db, id) => {
   const _id = toObjectId(id);

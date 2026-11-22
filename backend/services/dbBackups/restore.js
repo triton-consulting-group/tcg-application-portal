@@ -150,17 +150,19 @@ const planRestore = ({ mode, backupDoc, liveDoc, fields = [], items = {} }) => {
   return { kind: "update", update, summary: { mode, fields, items: itemCounts } };
 };
 
-// Applies a plan. `filter` is the full live document the admin previewed, so the write only
-// happens if nothing changed since; returns the record after the write.
-const applyPlan = async (collection, plan, liveDoc) => {
+// Applies a plan. The filter is the full live document the admin previewed, so the write only
+// happens if nothing changed since; returns the record after the write. Pass a session to make it
+// part of a transaction.
+const applyPlan = async (collection, plan, liveDoc, session) => {
+  const options = session ? { session } : {};
   try {
     if (plan.kind === "insert") {
-      await collection.insertOne(plan.doc);
+      await collection.insertOne(plan.doc, options);
     } else {
       const result =
         plan.kind === "replace"
-          ? await collection.replaceOne(liveDoc, plan.doc)
-          : await collection.updateOne(liveDoc, plan.update);
+          ? await collection.replaceOne(liveDoc, plan.doc, options)
+          : await collection.updateOne(liveDoc, plan.update, options);
       if (result.matchedCount !== 1) throw httpError(409, "This record changed since you previewed it. Reload and try again.");
     }
   } catch (err) {
@@ -170,7 +172,7 @@ const applyPlan = async (collection, plan, liveDoc) => {
     throw err;
   }
   const _id = plan.kind === "insert" ? plan.doc._id : liveDoc._id;
-  return collection.findOne({ _id });
+  return collection.findOne({ _id }, options);
 };
 
 const validateReason = (reason) => {

@@ -266,6 +266,17 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     await appDb.collection("applications").insertOne({ _id: appId, email: "a@ucsd.edu", status: "Rejected", comments: [] });
   });
 
+  // The replaced versions of a restore, "decrypted" (the test stand-in just prefixes ENC:)
+  const previousTexts = async (activityId) => {
+    const { records } = await (await call(app.base, `/activity/${activityId}/previous`)).json();
+    return records.map((r) => {
+      if (r.previous === null) return null;
+      const bytes = Buffer.from(r.previous, "base64");
+      expect(bytes.subarray(0, 4).toString()).toBe("ENC:");
+      return bytes.subarray(4).toString();
+    });
+  };
+
   const liveHash = async () => (await (await call(app.base, `/live/applications/${appId}`)).json()).hash;
   const restoreBody = async (extra) => ({
     backupId,
@@ -301,14 +312,12 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect(entry).toMatchObject({
       action: "restore",
       by: SUPER.email,
-      details: { collection: "applications", recordId: appId.toHexString(), reason, mode: "partial", fields: ["status"], items: { comments: 1 } },
+      details: { reason, records: [{ collection: "applications", recordId: appId.toHexString(), mode: "partial", fields: ["status"], items: { comments: 1 } }] },
     });
-    expect(entry.previous).toBeUndefined();
+    expect(entry.records[0].previous).toBeUndefined();
 
     // the replaced version is stored encrypted; the browser decrypts it and sends it back to undo
-    const previous = Buffer.from(await (await call(app.base, `/activity/${activityId}/previous`)).arrayBuffer());
-    expect(previous.subarray(0, 4).toString()).toBe("ENC:");
-    const previousText = previous.subarray(4).toString();
+    const [previousText] = await previousTexts(activityId);
 
     expect((await call(app.base, `/activity/${activityId}/undo`, { method: "POST", body: { previous: previousText.replace("Rejected", "Accepted") } })).status).toBe(400);
     expect((await call(app.base, `/activity/${activityId}/undo`, { method: "POST", body: { previous: previousText } })).status).toBe(200);
@@ -323,9 +332,9 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     const { activityId } = await res.json();
     expect(serializeRecord(await appDb.collection("applications").findOne({ _id: appId }))).toBe(recordText);
 
-    expect((await call(app.base, `/activity/${activityId}/previous`)).status).toBe(404);
-    const undo = await call(app.base, `/activity/${activityId}/undo`, { method: "POST", body: { previous: null } });
-    expect(await undo.json()).toEqual({ undone: true, deleted: true });
+    expect(await previousTexts(activityId)).toEqual([null]);
+    const undo = await call(app.base, `/activity/${activityId}/undo`, { method: "POST", body: { previous: [null] } });
+    expect(await undo.json()).toEqual({ undone: true, deleted: 1 });
     expect(await appDb.collection("applications").countDocuments()).toBe(0);
   });
 
@@ -350,12 +359,19 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect((await appDb.collection("applications").findOne({ _id: appId })).status).toBe("Rejected");
   });
 
-  test("records of a kind the app no longer uses are not revived", async () => {
+  test("restoring into a collection the app no longer has needs explicit confirmation", async () => {
     await appDb.collection("applications").drop();
     const res = await call(app.base, "/restore", { method: "POST", body: await restoreBody({ mode: "record", expectedLiveHash: null }) });
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/no longer stores/);
+    expect(await res.json()).toMatchObject({ code: "collection-missing", collection: "applications" });
     expect(await appDb.listCollections({ name: "applications" }).toArray()).toEqual([]);
+
+    const confirmed = await call(app.base, "/restore", {
+      method: "POST",
+      body: { ...(await restoreBody({ mode: "record", expectedLiveHash: null })), allowNewCollections: true },
+    });
+    expect(confirmed.status).toBe(200);
+    expect(serializeRecord(await appDb.collection("applications").findOne({ _id: appId }))).toBe(recordText);
   });
 
   test("records with non-ObjectId ids (e.g. a settings document) can be looked up and restored", async () => {
@@ -402,6 +418,99 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect((await appDb.collection("admins").findOne({ _id: adminId })).permissions).toEqual({ canChangeStatus: false, canGrade: true });
   });
 
+  describe("several linked records at once", () => {
+    const roomId = new ObjectId();
+    const groupId = new ObjectId();
+    const room = { _id: roomId, name: "Center Hall 101" };
+    const group = { _id: groupId, number: 3, roomId };
+    let multiBackupId;
+
+    beforeAll(async () => {
+      const { manifest } = buildPayload({
+        sourceDb: "app",
+        collections: [{ name: "rooms", docs: [room] }, { name: "groups", docs: [group] }],
+      });
+      multiBackupId = (await store.insertBackup(db, { createdAt: new Date(), sizeBytes: 1, data: Buffer.from("x") }, manifest)).toHexString();
+    });
+
+    beforeEach(async () => {
+      for (const name of ["rooms", "groups"]) {
+        await appDb.collection(name).deleteMany({});
+        await appDb.collection(name).insertOne({ _id: new ObjectId(), placeholder: true }); // collections exist
+      }
+    });
+
+    const linked = () => ({
+      backupId: multiBackupId,
+      reason,
+      records: [
+        { collection: "groups", id: groupId.toHexString(), record: serializeRecord(group), expectedLiveHash: null, mode: "record" },
+        { collection: "rooms", id: roomId.toHexString(), record: serializeRecord(room), expectedLiveHash: null, mode: "record" },
+      ],
+    });
+
+    test("are restored together in one transaction, logged and undone as one", async () => {
+      const res = await call(app.base, "/restore", { method: "POST", body: linked() });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.records.map((r) => r.collection)).toEqual(["groups", "rooms"]);
+      expect(await appDb.collection("groups").findOne({ _id: groupId })).toEqual(group);
+      expect(await appDb.collection("rooms").findOne({ _id: roomId })).toEqual(room);
+
+      const entry = (await (await call(app.base, "/activity")).json()).find((a) => a._id === body.activityId);
+      expect(entry.details.records.map((r) => r.collection)).toEqual(["groups", "rooms"]);
+
+      expect((await call(app.base, `/activity/${body.activityId}/undo`, { method: "POST", body: { previous: [null] } })).status).toBe(400);
+      const undo = await call(app.base, `/activity/${body.activityId}/undo`, { method: "POST", body: { previous: await previousTexts(body.activityId) } });
+      expect(await undo.json()).toEqual({ undone: true, deleted: 2 });
+      expect(await appDb.collection("groups").findOne({ _id: groupId })).toBeNull();
+      expect(await appDb.collection("rooms").findOne({ _id: roomId })).toBeNull();
+    });
+
+    test("a write that fails inside the transaction rolls back the earlier ones", async () => {
+      await appDb.collection("rooms").createIndex({ name: 1 }, { unique: true });
+      await appDb.collection("rooms").insertOne({ _id: new ObjectId(), name: "Center Hall 101" }); // clashes on name
+      try {
+        const res = await call(app.base, "/restore", { method: "POST", body: linked() });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/duplicate a unique value \(name\)/);
+        // the group was written first; it must have been rolled back
+        expect(await appDb.collection("groups").findOne({ _id: groupId })).toBeNull();
+      } finally {
+        await appDb.collection("rooms").dropIndex("name_1");
+      }
+    });
+
+    test("a stale preview of any one record stops all of them", async () => {
+      await appDb.collection("rooms").insertOne({ _id: roomId, name: "re-added by hand" });
+      const res = await call(app.base, "/restore", { method: "POST", body: linked() }); // room previewed as missing
+      expect(res.status).toBe(409);
+      expect(await appDb.collection("groups").findOne({ _id: groupId })).toBeNull();
+    });
+
+    test("are refused on a database without transactions", async () => {
+      const standalone = Object.create(appDb);
+      standalone.admin = () => ({ command: async () => ({ isWritablePrimary: true }) });
+      const plain = await startApp({ getDb: () => db, getAppDb: () => standalone, getScheduler: () => ({ tick: jest.fn() }), env: { BACKUP_ENCRYPTION_PUBLIC_KEY: RECIPIENT } });
+      try {
+        const res = await call(plain.base, "/restore", { method: "POST", body: linked() });
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toMatch(/needs a database that supports transactions/);
+        expect(await appDb.collection("groups").findOne({ _id: groupId })).toBeNull();
+      } finally {
+        await plain.close();
+      }
+    });
+
+    test.each([
+      ["the same record twice", (b) => ({ ...b, records: [b.records[0], b.records[0]] })],
+      ["too many records", (b) => ({ ...b, records: Array.from({ length: 201 }, () => b.records[0]) })],
+      ["an empty list", (b) => ({ ...b, records: [] })],
+    ])("refuses %s", async (_label, change) => {
+      expect((await call(app.base, "/restore", { method: "POST", body: change(linked()) })).status).toBe(400);
+    });
+  });
+
   test("malformed ids are refused", async () => {
     expect((await call(app.base, `/live/settings?id=${encodeURIComponent('{"$gt":""}')}`)).status).toBe(400);
     expect((await call(app.base, "/live/settings?id=a&id=b")).status).toBe(400);
@@ -411,8 +520,8 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
   test("undo is refused once the record changed again", async () => {
     const { activityId } = await (await call(app.base, "/restore", { method: "POST", body: await restoreBody({ mode: "partial", fields: ["status"] }) })).json();
     await appDb.collection("applications").updateOne({ _id: appId }, { $set: { status: "Accepted" } });
-    const previous = Buffer.from(await (await call(app.base, `/activity/${activityId}/previous`)).arrayBuffer()).subarray(4).toString();
-    const res = await call(app.base, `/activity/${activityId}/undo`, { method: "POST", body: { previous } });
+    const [previous] = await previousTexts(activityId);
+    const res = await call(app.base, `/activity/${activityId}/undo`, { method: "POST", body: { previous: [previous] } });
     expect(res.status).toBe(409);
     expect((await appDb.collection("applications").findOne({ _id: appId })).status).toBe("Accepted");
   });

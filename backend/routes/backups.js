@@ -61,12 +61,57 @@ const restorableCollection = (name) => {
   return name;
 };
 
-// A collection the app no longer uses (e.g. replaced by new models) must not be revived by a restore
-const liveCollection = async (appDb, name) => {
+const MAX_RECORDS_PER_RESTORE = 200;
+
+// Restoring into a collection the app no longer has (e.g. replaced by new models) re-creates it,
+// so the admin has to confirm that explicitly (allowNewCollections)
+const liveCollection = async (appDb, name, allowNew = false) => {
   const [exists] = await appDb.listCollections({ name }, { nameOnly: true }).toArray();
-  if (!exists) throw httpError(409, "The app no longer stores this kind of record, so it can't be restored.");
+  if (!exists && !allowNew) {
+    throw Object.assign(
+      httpError(409, `The app no longer stores "${name}" records. Confirm to restore them anyway (this re-creates the collection).`),
+      { code: "collection-missing", collection: name }
+    );
+  }
   return appDb.collection(name);
 };
+
+// Whether the database can run multi-record transactions (replica sets and sharded clusters, e.g. Atlas)
+const supportsTransactions = async (appDb) => {
+  const hello = await appDb.admin().command({ hello: 1 });
+  return Boolean(hello.setName || hello.msg === "isdbgrid");
+};
+
+// The records a restore request is about: { records: [...] }, or one record given at the top level
+const requestedRecords = (body = {}) => {
+  const list = Array.isArray(body.records) ? body.records : [body];
+  if (!list.length) throw httpError(400, "Choose at least one record to restore.");
+  if (list.length > MAX_RECORDS_PER_RESTORE) {
+    throw httpError(400, `At most ${MAX_RECORDS_PER_RESTORE} records can be restored at once.`);
+  }
+  const seen = new Set();
+  return list.map((r) => {
+    if (!r || typeof r !== "object") throw httpError(400, "Invalid record in the restore request.");
+    const collection = restorableCollection(r.collection);
+    recordId(r.id);
+    const key = `${collection}\u0000${r.id}`;
+    if (seen.has(key)) throw httpError(400, "The same record is listed twice.");
+    seen.add(key);
+    return { ...r, collection };
+  });
+};
+
+// Restore entries list their records; entries written before multi-record restores had one
+const entryRecords = (entry) =>
+  entry.records || [
+    {
+      collection: entry.details.collection,
+      recordId: entry.details.recordId,
+      previous: entry.previous,
+      previousHash: entry.previousHash,
+      afterHash: entry.afterHash,
+    },
+  ];
 
 // A record's _id from its key (ObjectId hex, or the canonical JSON of any other id type)
 const recordId = (key) => {
@@ -169,88 +214,154 @@ const createBackupsRouter = ({
   router.get("/live/:collection", sendLive);
   router.get("/live/:collection/:id", sendLive);
 
+  // Runs `work(session)` in one transaction when several records change together; a single record
+  // needs none (its write is already conditional on what was previewed)
+  const inTransaction = async (count, work) => {
+    if (count === 1) return work(undefined);
+    const appDb = getAppDb();
+    if (!(await supportsTransactions(appDb))) {
+      throw httpError(409, "Restoring several records together needs a database that supports transactions (Atlas does). Restore them one at a time instead.");
+    }
+    const session = appDb.client.startSession();
+    try {
+      let result;
+      await session.withTransaction(async () => {
+        result = await work(session);
+      });
+      return result;
+    } finally {
+      await session.endSession();
+    }
+  };
+
+  // Restores one or more records (e.g. an application plus the group and room it points to).
+  // Every record is checked against the backup's fingerprints and the admin's preview first;
+  // then all of them are written together, or none are.
   router.post(
     "/restore",
     route(async (req, res) => {
       const recipient = env.BACKUP_ENCRYPTION_PUBLIC_KEY;
       if (recipientError(recipient)) throw httpError(503, "Backups aren't set up on this server (no public key configured).");
-      const { backupId, id, record, mode, fields, items, expectedLiveHash } = req.body || {};
-      const collection = restorableCollection(req.body?.collection);
+      const backupId = req.body?.backupId;
       const reason = restore.validateReason(req.body?.reason);
-      recordId(id);
-
+      const allowNew = req.body?.allowNewCollections === true;
+      const requested = requestedRecords(req.body);
       const db = getDb();
-      const manifestHash = await store.getManifestHash(db, backupId, collection, id);
-      const backupDoc = restore.verifyBackupRecord({ manifestHash, recordText: record, id });
+      const appDb = getAppDb();
 
-      const target = await liveCollection(getAppDb(), collection);
-      const liveDoc = await target.findOne({ _id: backupDoc._id });
-      if (restore.recordHash(liveDoc) !== (expectedLiveHash || null)) {
-        throw httpError(409, "This record changed since you previewed it. Reload and try again.");
+      const prepared = [];
+      for (const r of requested) {
+        const manifestHash = await store.getManifestHash(db, backupId, r.collection, r.id);
+        const backupDoc = restore.verifyBackupRecord({ manifestHash, recordText: r.record, id: r.id });
+        const target = await liveCollection(appDb, r.collection, allowNew);
+        const liveDoc = await target.findOne({ _id: backupDoc._id });
+        if (restore.recordHash(liveDoc) !== (r.expectedLiveHash || null)) {
+          throw httpError(409, `${r.collection} ${r.id} changed since you previewed it. Reload and try again.`);
+        }
+        const plan = restore.planRestore({ mode: r.mode, backupDoc, liveDoc, fields: r.fields, items: r.items });
+        // Keep the version being replaced, encrypted like a backup, so the restore can be undone
+        const previousText = liveDoc ? serializeRecord(liveDoc) : null;
+        const previous = previousText ? await encryptForRecipient(Buffer.from(previousText), recipient) : null;
+        prepared.push({ r, target, liveDoc, plan, previous, previousHash: previousText ? sha256(previousText) : null });
       }
-      const plan = restore.planRestore({ collection, mode, backupDoc, liveDoc, fields, items });
 
-      // Keep the version being replaced, encrypted like a backup, so the restore can be undone
-      const previousText = liveDoc ? serializeRecord(liveDoc) : null;
-      const previous = previousText ? await encryptForRecipient(Buffer.from(previousText), recipient) : null;
-      const after = await restore.applyPlan(target, plan, liveDoc);
+      const afters = await inTransaction(prepared.length, async (session) => {
+        const results = [];
+        for (const p of prepared) results.push(await restore.applyPlan(p.target, p.plan, p.liveDoc, session));
+        return results;
+      });
 
       const { insertedId } = await store.logActivity(db, {
         action: "restore",
         by: by(req),
-        details: { backupId, collection, recordId: id, reason, ...plan.summary },
-        previous,
-        previousHash: previousText ? sha256(previousText) : null,
-        afterHash: restore.recordHash(after),
+        details: {
+          backupId,
+          reason,
+          records: prepared.map((p) => ({ collection: p.r.collection, recordId: p.r.id, ...p.plan.summary })),
+        },
+        records: prepared.map((p, i) => ({
+          collection: p.r.collection,
+          recordId: p.r.id,
+          previous: p.previous,
+          previousHash: p.previousHash,
+          afterHash: restore.recordHash(afters[i]),
+        })),
       });
-      res.json({ activityId: insertedId, record: serializeRecord(after), hash: restore.recordHash(after) });
+      res.json({
+        activityId: insertedId,
+        records: prepared.map((p, i) => ({
+          collection: p.r.collection,
+          id: p.r.id,
+          record: serializeRecord(afters[i]),
+          hash: restore.recordHash(afters[i]),
+        })),
+      });
     })
   );
 
-  // The encrypted version a restore replaced (decrypted in the browser to undo it)
+  // The encrypted versions a restore replaced (decrypted in the browser to undo it); null for
+  // records the restore re-created
   router.get(
     "/activity/:id/previous",
     route(async (req, res) => {
       const entry = await store.getActivity(getDb(), req.params.id);
       if (!entry || entry.action !== "restore") throw httpError(404, "Restore not found.");
-      if (!entry.previous) throw httpError(404, "This restore re-created a deleted record; there is no earlier version.");
-      res.set("Content-Type", "application/octet-stream");
-      res.send(Buffer.from(entry.previous.buffer));
+      res.json({
+        records: entryRecords(entry).map((r) => ({
+          collection: r.collection,
+          recordId: r.recordId,
+          previous: r.previous ? Buffer.from(r.previous.buffer).toString("base64") : null,
+        })),
+      });
     })
   );
 
+  // Undoes a whole restore: every record goes back to its pre-restore version (re-created ones are
+  // deleted again), together or not at all
   router.post(
     "/activity/:id/undo",
     route(async (req, res) => {
       const db = getDb();
       const entry = await store.getActivity(db, req.params.id);
       if (!entry || entry.action !== "restore") throw httpError(404, "Restore not found.");
-      const { collection } = entry.details;
+      const records = entryRecords(entry);
+      // The browser sends back the decrypted earlier versions, in the same order as the records
+      const sent = Array.isArray(req.body?.previous) ? req.body.previous : [req.body?.previous ?? null];
+      if (sent.length !== records.length) throw httpError(400, "Send one earlier version per restored record.");
 
-      // The browser sends back the decrypted earlier version; it must match what was stored
-      const previousText = req.body?.previous ?? null;
-      let previousDoc = null;
-      if (entry.previousHash) {
-        if (typeof previousText !== "string" || sha256(previousText) !== entry.previousHash) {
-          throw httpError(400, "That isn't the version this restore replaced.");
+      const appDb = getAppDb();
+      const steps = [];
+      for (let i = 0; i < records.length; i++) {
+        const r = records[i];
+        let previousDoc = null;
+        if (r.previousHash) {
+          if (typeof sent[i] !== "string" || sha256(sent[i]) !== r.previousHash) {
+            throw httpError(400, "That isn't the version this restore replaced.");
+          }
+          previousDoc = parseRecord(sent[i]);
+        } else if (sent[i] !== null) {
+          throw httpError(400, "This restore re-created a deleted record; undoing it deletes the record again.");
         }
-        previousDoc = parseRecord(previousText);
-      } else if (previousText !== null) {
-        throw httpError(400, "This restore re-created a deleted record; undoing it deletes the record again.");
-      }
-
-      const target = await liveCollection(getAppDb(), collection);
-      const live = await target.findOne({ _id: recordId(entry.details.recordId) });
-      if (restore.recordHash(live) !== entry.afterHash) {
-        throw httpError(409, "This record changed after the restore, so it can't be undone safely.");
+        const target = appDb.collection(r.collection);
+        const live = await target.findOne({ _id: recordId(r.recordId) });
+        if (restore.recordHash(live) !== r.afterHash) {
+          throw httpError(409, `${r.collection} ${r.recordId} changed after the restore, so it can't be undone safely.`);
+        }
+        steps.push({ target, live, previousDoc });
       }
       if (!(await store.markUndone(db, entry._id, by(req)))) throw httpError(409, "This restore was already undone.");
 
       try {
-        const result = previousDoc ? await target.replaceOne(live, previousDoc) : await target.deleteOne(live);
-        if ((previousDoc ? result.matchedCount : result.deletedCount) !== 1) {
-          throw httpError(409, "This record changed after the restore, so it can't be undone safely.");
-        }
+        await inTransaction(steps.length, async (session) => {
+          for (const { target, live, previousDoc } of steps) {
+            const result = previousDoc
+              ? await target.replaceOne(live, previousDoc, { session })
+              : await target.deleteOne(live, { session });
+            if ((previousDoc ? result.matchedCount : result.deletedCount) !== 1) {
+              throw httpError(409, "A record changed after the restore, so it can't be undone safely.");
+            }
+          }
+        });
       } catch (err) {
         await store.unmarkUndone(db, entry._id);
         throw err;
@@ -258,9 +369,9 @@ const createBackupsRouter = ({
       await store.logActivity(db, {
         action: "restore-undone",
         by: by(req),
-        details: { activityId: entry._id, collection, recordId: entry.details.recordId },
+        details: { activityId: entry._id, records: records.map((r) => ({ collection: r.collection, recordId: r.recordId })) },
       });
-      res.json({ undone: true, deleted: !previousDoc });
+      res.json({ undone: true, deleted: steps.filter((s) => !s.previousDoc).length });
     })
   );
 
@@ -286,7 +397,9 @@ const createBackupsRouter = ({
 
   // Known errors carry a status; anything else is logged and reported generically
   router.use((err, req, res, next) => {
-    if (err.status) return res.status(err.status).json({ error: `❌ ${err.message}` });
+    if (err.status) {
+      return res.status(err.status).json({ error: `❌ ${err.message}`, ...(err.code ? { code: err.code, collection: err.collection } : {}) });
+    }
     console.error("Backup API error:", err.message);
     return res.status(500).json({ error: "❌ The backup request failed. Please try again." });
   });
