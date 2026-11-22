@@ -30,28 +30,6 @@ const recipientError = (recipient) => {
   return null;
 };
 
-// Returns a list of problems with the environment (empty when it is usable)
-const validateEnv = (env) => {
-  const errors = [];
-  if (!env.BACKUP_MONGO_URI) errors.push("BACKUP_MONGO_URI is not set");
-  const problem = recipientError(env.BACKUP_ENCRYPTION_PUBLIC_KEY);
-  if (problem) errors.push(problem);
-  return errors;
-};
-
-// The app database named in the connection string path, e.g. mongodb+srv://u:p@host/<db>?opts
-const getSourceDbName = (uri, backupDb = DEFAULT_BACKUP_DB) => {
-  const match = /^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?[^/?]*\/([^?]*)/.exec(uri || "");
-  const dbName = match ? decodeURIComponent(match[1]) : "";
-  if (!dbName) {
-    throw new Error("BACKUP_MONGO_URI must include the app database name in its path");
-  }
-  if (dbName === backupDb) {
-    throw new Error("BACKUP_MONGO_URI must point at the app database, not the backups database");
-  }
-  return dbName;
-};
-
 // Canonical Extended JSON keeps exact types (ObjectId, Date, Long...) and is deterministic
 const serializeRecord = (doc) => EJSON.stringify(doc, { relaxed: false });
 const parseRecord = (text) => EJSON.parse(text, { relaxed: false });
@@ -123,8 +101,6 @@ module.exports = {
   RESTORABLE_COLLECTIONS,
   sha256,
   recipientError,
-  validateEnv,
-  getSourceDbName,
   serializeRecord,
   parseRecord,
   idKey,

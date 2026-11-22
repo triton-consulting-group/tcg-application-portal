@@ -18,8 +18,17 @@ const encryptForRecipient = async (bytes, recipient) => {
 const decryptWithIdentity = async (bytes, identity) => {
   const { Decrypter } = await loadAge();
   const decrypter = new Decrypter();
-  decrypter.addIdentity(identity.trim());
-  return Buffer.from(await decrypter.decrypt(new Uint8Array(bytes)));
+  try {
+    decrypter.addIdentity(identity.trim());
+  } catch {
+    // The library's message repeats the key, so never pass it on
+    throw new Error("The private key isn't valid (check for a typo or a missing part)");
+  }
+  try {
+    return Buffer.from(await decrypter.decrypt(new Uint8Array(bytes)));
+  } catch {
+    throw new Error("Couldn't decrypt: wrong key, or the file is damaged");
+  }
 };
 
 module.exports = { encryptForRecipient, decryptWithIdentity };
