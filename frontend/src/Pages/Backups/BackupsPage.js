@@ -9,6 +9,7 @@ import API_BASE_URL from "../../config/api";
 import { getAdminAuthHeaders } from "../../config/adminAuth";
 import "../associatePage.css";
 import { styles, btn } from "./backupStyles";
+import ScheduleTab from "./ScheduleTab";
 
 const IDLE_LOCK_MS = 15 * 60 * 1000;
 const TABS = ["Schedule", "Backups", "Browse & restore", "Activity"];
@@ -60,7 +61,7 @@ const BackupsPage = () => {
   }
 
   const tabContent = [
-    <p key="schedule">Schedule settings are coming next.</p>,
+    <ScheduleTab key="schedule" />,
     <p key="list">The backup list is coming next.</p>,
     <p key="browse">Browsing and restoring are coming next.</p>,
     <p key="activity">The activity log is coming next.</p>,
