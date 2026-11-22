@@ -10,6 +10,7 @@ import { getAdminAuthHeaders } from "../../config/adminAuth";
 import "../associatePage.css";
 import { styles, btn } from "./backupStyles";
 import ScheduleTab from "./ScheduleTab";
+import BackupListTab from "./BackupListTab";
 
 const IDLE_LOCK_MS = 15 * 60 * 1000;
 const TABS = ["Schedule", "Backups", "Browse & restore", "Activity"];
@@ -19,6 +20,8 @@ const BackupsPage = () => {
   const [tab, setTab] = useState(0);
   // Unlocked backup: { backup, identity, payload } or null
   const [unlocked, setUnlocked] = useState(null);
+  // The backup chosen with "Open" on the Backups tab
+  const [openBackup, setOpenBackup] = useState(null);
   const idleTimer = useRef(null);
 
   const lock = useCallback(() => setUnlocked(null), []);
@@ -62,7 +65,14 @@ const BackupsPage = () => {
 
   const tabContent = [
     <ScheduleTab key="schedule" />,
-    <p key="list">The backup list is coming next.</p>,
+    <BackupListTab
+      key="list"
+      openId={openBackup?._id}
+      onOpen={(backup) => {
+        setOpenBackup(backup);
+        setTab(2);
+      }}
+    />,
     <p key="browse">Browsing and restoring are coming next.</p>,
     <p key="activity">The activity log is coming next.</p>,
   ];
