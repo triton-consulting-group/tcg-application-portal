@@ -23,7 +23,11 @@ beforeEach(() => {
   jest.resetAllMocks();
   global.URL.createObjectURL = jest.fn(() => "blob:x");
   global.URL.revokeObjectURL = jest.fn();
+  // jsdom can't follow download links; the file save itself isn't under test
+  jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 });
+
+afterEach(() => jest.restoreAllMocks());
 
 test("lists backups with their details", async () => {
   backupsApi.list.mockResolvedValue([backup]);
