@@ -297,6 +297,20 @@ const AssociatePage = () => {
                 >
                   Case Groups
                 </button>
+                <button
+                  onClick={() => (window.location.href = "/admin/backups")}
+                  style={{
+                    backgroundColor: "#343a40",
+                    color: "white",
+                    border: "none",
+                    padding: "8px 16px",
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                    fontSize: "14px"
+                  }}
+                >
+                  Backups
+                </button>
               </>
             )}
             <button
