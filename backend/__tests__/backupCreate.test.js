@@ -85,11 +85,16 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect(payload.collections.applications.sort()).toEqual(apps.map(serializeRecord).sort());
     expect(payload.meta.indexes.applications.map((i) => i.name)).toEqual(["_id_", "email_1"]);
 
-    // admins are backed up but not restorable, so they're not in the manifest
-    const manifest = (await backupDb.collection("db_backups").findOne({ _id: id })).manifest;
-    expect(manifest.map((m) => m.c)).toEqual(["applications", "applications"]);
+    // every record of every collection is fingerprinted, in its own collection
+    expect((await backupDb.collection("db_backups").findOne({ _id: id })).manifest).toBeUndefined();
+    const manifest = await backupDb.collection("db_backup_manifests").find({ backupId: id }).toArray();
+    expect(manifest.map((m) => m.c).sort()).toEqual(["admins", "applications", "applications"]);
     expect(await store.getManifestHash(backupDb, id.toHexString(), "applications", apps[0]._id.toHexString())).toBe(
       sha256(serializeRecord(apps[0]))
+    );
+    const admin = await appDb.collection("admins").findOne({});
+    expect(await store.getManifestHash(backupDb, id.toHexString(), "admins", admin._id.toHexString())).toBe(
+      sha256(serializeRecord(admin))
     );
   });
 });

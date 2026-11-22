@@ -159,7 +159,6 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
       lastBackup: null,
       stale: true,
       retentionDays: 30,
-      restorableCollections: ["applications", "casegroupassignments", "users"],
     });
     expect(new Date(body.nextRun).getTime()).toBeGreaterThan(Date.now());
   });
@@ -282,7 +281,8 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     const body = await (await call(app.base, `/live/applications/${appId}`)).json();
     expect(JSON.parse(body.record).status).toBe("Rejected");
     expect(body.hash).toMatch(/^[0-9a-f]{64}$/);
-    expect((await call(app.base, `/live/admins/${appId}`)).status).toBe(400);
+    expect(await (await call(app.base, `/live/admins/${appId}`)).json()).toEqual({ record: null, hash: null });
+    expect((await call(app.base, `/live/system.users/${appId}`)).status).toBe(400);
     expect((await call(app.base, "/live/applications/nope")).status).toBe(400);
   });
 
@@ -339,7 +339,8 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
   });
 
   test.each([
-    ["admins", { collection: "admins" }, 400],
+    ["a system collection", { collection: "system.users" }, 400],
+    ["a record under the wrong collection", { collection: "users" }, 400],
     ["a missing reason", { reason: "" }, 400],
     ["a stale preview", { expectedLiveHash: "0".repeat(64) }, 409],
     ["an unknown backup", { backupId: new ObjectId().toHexString() }, 400],

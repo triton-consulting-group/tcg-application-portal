@@ -1,11 +1,13 @@
 // Storage for backups and their bookkeeping, all in the backups database (tcg_backups):
 //   db_backups       encrypted backups (expire after RETENTION_DAYS)
+//   db_backup_manifests  one sha256 fingerprint per backed-up record (same lifetime as backups)
 //   backup_settings  the nightly schedule (single document)
 //   backup_jobs      requested/running/finished backup runs
 //   backup_activity  audit log of who did what (schedule changes, downloads, restores, undos)
 const { ObjectId } = require("mongoose").mongo;
 const { DEFAULT_BACKUP_DB, BACKUP_COLLECTION, RETENTION_DAYS } = require("./format");
 
+const MANIFEST_COLLECTION = "db_backup_manifests";
 const SETTINGS_COLLECTION = "backup_settings";
 const JOBS_COLLECTION = "backup_jobs";
 const ACTIVITY_COLLECTION = "backup_activity";
@@ -24,6 +26,7 @@ const getBackupDb = (connection, env = process.env) => connection.getClient().db
 
 const collections = (db) => ({
   backups: db.collection(BACKUP_COLLECTION),
+  manifests: db.collection(MANIFEST_COLLECTION),
   settings: db.collection(SETTINGS_COLLECTION),
   jobs: db.collection(JOBS_COLLECTION),
   activity: db.collection(ACTIVITY_COLLECTION),
@@ -40,9 +43,11 @@ const toObjectId = (id) => {
 };
 
 const ensureIndexes = async (db) => {
-  const { backups, jobs, activity } = collections(db);
+  const { backups, manifests, jobs, activity } = collections(db);
   await Promise.all([
     backups.createIndex({ createdAt: 1 }, { name: "createdAt_ttl", expireAfterSeconds: RETENTION_DAYS * DAY_SECONDS }),
+    manifests.createIndex({ backupId: 1, c: 1, id: 1 }, { name: "backup_record", unique: true }),
+    manifests.createIndex({ createdAt: 1 }, { name: "createdAt_ttl", expireAfterSeconds: RETENTION_DAYS * DAY_SECONDS }),
     jobs.createIndex({ status: 1, runAt: 1 }, { name: "status_runAt" }),
     jobs.createIndex(
       { dedupeKey: 1 },
@@ -116,7 +121,26 @@ const unmarkUndone = (db, activityId) =>
 
 const BACKUP_SUMMARY = { data: 0, manifest: 0 };
 
-const insertBackup = async (db, doc) => (await collections(db).backups.insertOne(doc)).insertedId;
+// Stores a backup and its fingerprints. Fingerprints live in their own collection (one document per
+// record) so no backup document can outgrow MongoDB's 16 MB limit however many records there are.
+const insertBackup = async (db, doc, manifest = []) => {
+  const { backups, manifests } = collections(db);
+  const { insertedId } = await backups.insertOne(doc);
+  try {
+    for (let i = 0; i < manifest.length; i += 1000) {
+      await manifests.insertMany(
+        manifest.slice(i, i + 1000).map((m) => ({ backupId: insertedId, ...m, createdAt: doc.createdAt })),
+        { ordered: false }
+      );
+    }
+  } catch (err) {
+    // A backup without its fingerprints can't be restored from, so don't keep half of it
+    await backups.deleteOne({ _id: insertedId });
+    await manifests.deleteMany({ backupId: insertedId });
+    throw err;
+  }
+  return insertedId;
+};
 
 const listBackups = (db) =>
   collections(db).backups.find({}, { projection: BACKUP_SUMMARY }).sort({ createdAt: -1 }).toArray();
@@ -131,10 +155,13 @@ const getBackupData = (db, id) => {
   return _id ? collections(db).backups.findOne({ _id }, { projection: { manifest: 0 } }) : null;
 };
 
-// The manifest hash for one record of a backup, or null when the backup doesn't contain it
+// The fingerprint of one record of a backup, or null when the backup doesn't contain it.
+// Backups made before fingerprints moved to their own collection kept them inside the backup.
 const getManifestHash = async (db, backupId, collection, id) => {
   const _id = toObjectId(backupId);
-  if (!_id) return null;
+  if (!_id || typeof collection !== "string" || typeof id !== "string") return null;
+  const entry = await collections(db).manifests.findOne({ backupId: _id, c: collection, id });
+  if (entry) return entry.h;
   const doc = await collections(db).backups.findOne(
     { _id },
     { projection: { manifest: { $elemMatch: { c: collection, id } } } }
@@ -208,6 +235,7 @@ const listJobs = (db, limit = 50) =>
 const runningJob = (db) => collections(db).jobs.findOne({ status: "running" });
 
 module.exports = {
+  MANIFEST_COLLECTION,
   SETTINGS_COLLECTION,
   JOBS_COLLECTION,
   ACTIVITY_COLLECTION,

@@ -53,8 +53,8 @@ const createBackup = async ({
   const collections = await readCollections(appDb);
   const { payload, manifest, counts } = format.buildPayload({ sourceDb, createdAt: now, collections });
   const encrypted = await encryptForRecipient(format.encodePayload(payload), env.BACKUP_ENCRYPTION_PUBLIC_KEY);
-  const doc = format.buildBackupDoc(encrypted, { sourceDb, now, manifest, counts, trigger, requestedBy, note, jobId });
-  const id = await store.insertBackup(store.getBackupDb(connection, env), doc);
+  const doc = format.buildBackupDoc(encrypted, { sourceDb, now, counts, trigger, requestedBy, note, jobId });
+  const id = await store.insertBackup(store.getBackupDb(connection, env), doc, manifest);
 
   if (env.BACKUP_HEARTBEAT_URL && trigger === "nightly") await pingHeartbeat(env.BACKUP_HEARTBEAT_URL, logger);
   return id;

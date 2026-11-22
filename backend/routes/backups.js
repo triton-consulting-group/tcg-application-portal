@@ -10,7 +10,7 @@ const dbBackups = require("../services/dbBackups");
 const {
   recipientError,
   RETENTION_DAYS,
-  RESTORABLE_COLLECTIONS,
+  isCollectionName,
   serializeRecord,
   parseRecord,
   sha256,
@@ -54,8 +54,9 @@ const parseJobRequest = (body = {}, now = new Date()) => {
   return { runAt, note: note.trim() };
 };
 
+// Any app collection can be restored (super admins only); system collections never
 const restorableCollection = (name) => {
-  if (!RESTORABLE_COLLECTIONS.includes(name)) throw httpError(400, "That kind of record can't be restored here.");
+  if (!isCollectionName(name)) throw httpError(400, "That isn't a valid kind of record.");
   return name;
 };
 
@@ -104,7 +105,6 @@ const createBackupsRouter = ({
         runningJob: running,
         stale: settings.enabled && (!last || now - new Date(last.createdAt) > STALE_AFTER_MS),
         retentionDays: RETENTION_DAYS,
-        restorableCollections: RESTORABLE_COLLECTIONS,
       });
     })
   );

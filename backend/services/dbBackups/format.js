@@ -16,8 +16,9 @@ const RETENTION_DAYS = 30;
 const MAX_BACKUP_BYTES = 15 * 1024 * 1024;
 const BACKUP_FORMAT = "ejson-gzip+age";
 const PAYLOAD_VERSION = 1;
-// Collections whose records can be restored from the admin portal (admins deliberately excluded)
-const RESTORABLE_COLLECTIONS = ["applications", "casegroupassignments", "users"];
+// Any collection name MongoDB allows for app data (system collections are never backed up)
+const COLLECTION_NAME = /^(?!system\.)[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$/;
+const isCollectionName = (name) => typeof name === "string" && COLLECTION_NAME.test(name);
 
 const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
@@ -43,7 +44,8 @@ const idKey = (jsonId) =>
 // The same key computed from a live BSON document's _id
 const idKeyOf = (doc) => idKey(EJSON.serialize({ _id: doc._id }, { relaxed: false })._id);
 
-// Builds the (unencrypted) payload plus the manifest of record hashes and per-collection counts.
+// Builds the (unencrypted) payload plus the manifest of record hashes (every record of every
+// collection, so anything can be restored) and per-collection counts.
 // `collections` is [{ name, indexes, docs }] as read from the database.
 const buildPayload = ({ sourceDb, createdAt = new Date(), collections }) => {
   const payload = {
@@ -57,9 +59,7 @@ const buildPayload = ({ sourceDb, createdAt = new Date(), collections }) => {
     payload.collections[name] = records;
     payload.meta.counts[name] = records.length;
     payload.meta.indexes[name] = indexes;
-    if (RESTORABLE_COLLECTIONS.includes(name)) {
-      docs.forEach((doc, i) => manifest.push({ c: name, id: idKeyOf(doc), h: sha256(records[i]) }));
-    }
+    docs.forEach((doc, i) => manifest.push({ c: name, id: idKeyOf(doc), h: sha256(records[i]) }));
   }
   return { payload, manifest, counts: payload.meta.counts };
 };
@@ -98,7 +98,7 @@ module.exports = {
   MAX_BACKUP_BYTES,
   BACKUP_FORMAT,
   PAYLOAD_VERSION,
-  RESTORABLE_COLLECTIONS,
+  isCollectionName,
   sha256,
   recipientError,
   serializeRecord,

@@ -99,7 +99,24 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     expect((await store.getJob(db, job._id.toHexString())).status).toBe("failed");
   });
 
-  test("backups list without data, and manifest lookups", async () => {
+  test("fingerprints are stored per record and found by backup, collection and id", async () => {
+    const createdAt = new Date();
+    const manifest = Array.from({ length: 2500 }, (_, i) => ({ c: i % 2 ? "admins" : "applications", id: `id${i}`, h: `h${i}` }));
+    const id = await store.insertBackup(db, { createdAt, sizeBytes: 1, data: Buffer.from("x") }, manifest);
+    expect(await db.collection(store.MANIFEST_COLLECTION).countDocuments({ backupId: id })).toBe(2500);
+    expect(await store.getManifestHash(db, id.toHexString(), "admins", "id2499")).toBe("h2499");
+    expect(await store.getManifestHash(db, id.toHexString(), "applications", "id2499")).toBeNull();
+    expect(await store.getManifestHash(db, id.toHexString(), { $gt: "" }, "id1")).toBeNull();
+  });
+
+  test("a backup whose fingerprints can't be saved is not kept", async () => {
+    const before = await db.collection("db_backups").countDocuments();
+    const duplicate = [{ c: "users", id: "same", h: "a" }, { c: "users", id: "same", h: "b" }];
+    await expect(store.insertBackup(db, { createdAt: new Date(), sizeBytes: 1, data: Buffer.from("x") }, duplicate)).rejects.toThrow();
+    expect(await db.collection("db_backups").countDocuments()).toBe(before);
+  });
+
+  test("backups list without data, and older embedded fingerprints still work", async () => {
     const id = await store.insertBackup(db, {
       createdAt: new Date(),
       sizeBytes: 3,

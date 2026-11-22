@@ -13,7 +13,7 @@ const {
   idKeyOf,
   sha256,
   recipientError,
-  RESTORABLE_COLLECTIONS,
+  isCollectionName,
 } = require("../services/dbBackups/format");
 
 const appId = new ObjectId("6b022a9346483201b54ab86d");
@@ -67,10 +67,10 @@ describe("buildPayload", () => {
     expect(payload.collections.admins).toHaveLength(1);
   });
 
-  test("manifest hashes only restorable collections", () => {
-    expect(RESTORABLE_COLLECTIONS).not.toContain("admins");
+  test("manifest fingerprints every record of every collection", () => {
     expect(manifest).toEqual([
       { c: "applications", id: appId.toHexString(), h: sha256(serializeRecord(application)) },
+      { c: "admins", id: admin._id.toHexString(), h: sha256(serializeRecord(admin)) },
     ]);
   });
 
@@ -78,6 +78,15 @@ describe("buildPayload", () => {
     const bytes = encodePayload(payload);
     expect(bytes[0]).toBe(0x1f); // gzip magic
     expect(decodePayload(bytes)).toEqual(payload);
+  });
+});
+
+describe("isCollectionName", () => {
+  test.each(["applications", "admins", "recruitment_rounds", "evaluations.audit", "Rooms2"])("accepts %p", (name) => {
+    expect(isCollectionName(name)).toBe(true);
+  });
+  test.each(["", "system.users", "$where", "a b", ".hidden", "x".repeat(121), 42, null])("rejects %p", (name) => {
+    expect(isCollectionName(name)).toBe(false);
   });
 });
 
