@@ -99,6 +99,19 @@ const getActivity = (db, id) => {
   return _id ? collections(db).activity.findOne({ _id }) : null;
 };
 
+// Claims a restore for undoing; false if it was already undone (or is being undone right now)
+const markUndone = async (db, activityId, by, now = new Date()) => {
+  const { modifiedCount } = await collections(db).activity.updateOne(
+    { _id: activityId, action: "restore", undoneAt: { $exists: false } },
+    { $set: { undoneAt: now, undoneBy: by } }
+  );
+  return modifiedCount === 1;
+};
+
+// Releases a claim when the undo itself failed
+const unmarkUndone = (db, activityId) =>
+  collections(db).activity.updateOne({ _id: activityId }, { $unset: { undoneAt: "", undoneBy: "" } });
+
 // ---- backups ----
 
 const BACKUP_SUMMARY = { data: 0, manifest: 0 };
@@ -212,6 +225,8 @@ module.exports = {
   logActivity,
   listActivity,
   getActivity,
+  markUndone,
+  unmarkUndone,
   insertBackup,
   listBackups,
   getBackupSummary,
