@@ -14,6 +14,7 @@ const DEADLINE_CONFIG = require("../config/deadlineConfig");
 const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = require("../config/s3Config");
 const { normalizePhone } = require("../utils/phone");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
+const { emailService } = require("../config/emailConfig");
 
 const INVALID_PHONE_ERROR = "❌ Please enter a valid phone number (10-digit US number, or international starting with +).";
 const DUPLICATE_APPLICATION_ERROR = "❌ You've already submitted an application. Use View My Application to edit it.";
@@ -321,6 +322,18 @@ const handleUploadError = (error, req, res, next) => {
   });
 };
 
+// Best-effort: runs after the response is sent; a failure is recorded, never thrown
+async function sendConfirmationEmail(application) {
+  try {
+    const result = await emailService.sendApplicationConfirmation(application);
+    await Application.updateOne({ _id: application._id }, { $set: result.success
+      ? { confirmationEmailSent: true, confirmationEmailSentAt: new Date(), confirmationEmailError: null }
+      : { confirmationEmailSent: false, confirmationEmailError: result.error } });
+  } catch (error) {
+    console.error(`❌ Confirmation email bookkeeping failed for ${application._id}:`, error.message);
+  }
+}
+
 /* ===================================================
    Submission (with start-time + deadline gating)
    =================================================== */
@@ -385,6 +398,9 @@ router.post(
       const afterResponse = Date.now();
       console.log(`⏱️ Response sent (${afterResponse - beforeResponse}ms)`);
       console.log(`⏱️ Total request time: ${afterResponse - startTime}ms`);
+
+      // Confirmation email goes out after the response, so the applicant never waits on it
+      sendConfirmationEmail(newApplication);
     } catch (error) {
       if (error.code === 11000 || error.name === 'ValidationError') {
         // These errors echo the applicant's email / field values, so don't log them in full
