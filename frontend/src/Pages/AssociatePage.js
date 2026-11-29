@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import "./associatePage.css";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "./Home/firebaseConfig";
@@ -6,7 +6,8 @@ import dashboardApi from "./AssociateDashboard/api";
 import TableView from "./AssociateDashboard/TableView";
 import PhasesView from "./AssociateDashboard/PhasesView";
 import ApplicationDetail from "./AssociateDashboard/ApplicationDetail";
-import { replaceApplication } from "../utils/applications";
+import { replaceSummary, toApplicationSummary } from "./AssociateDashboard/summary";
+import useApplicationDetail from "./AssociateDashboard/useApplicationDetail";
 import { getErrorMessage } from "../utils/caseGroups";
 import BuildCaseGroupsModal from "./ApplicationComponents/BuildCaseGroupsModal";
 import ModalErrorBoundary from "./ApplicationComponents/ModalErrorBoundary";
@@ -17,7 +18,15 @@ const AssociatePage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedTab, setSelectedTab] = useState(0);
-  const [selectedApplication, setSelectedApplication] = useState(null);
+  const session = useRef(0);
+  const listVersion = useRef(0);
+  const pendingStatuses = useRef(new Set());
+  const onDetailLoaded = useCallback(application => {
+    listVersion.current++; // Older list reads must not overwrite fresh detail/mutation data.
+    setApplications(previous => replaceSummary(previous, application));
+    setLoading(false);
+  }, []);
+  const { selection, open: openDetail, close: closeDetail, replace: replaceDetail, updateComments } = useApplicationDetail(onDetailLoaded);
   const [searchTerm, setSearchTerm] = useState("");
   const [sortConfig, setSortConfig] = useState({
     key: null,
@@ -34,41 +43,55 @@ const AssociatePage = () => {
   const [showCaseGroups, setShowCaseGroups] = useState(false);
   const [caseNightConfig, setCaseNightConfig] = useState(null);
 
-  const checkAdminStatus = useCallback(async (email) => {
+  const fetchApplications = useCallback(async () => {
+    closeDetail(); // Refresh deliberately closes details rather than retaining a stale record.
+    const epoch = session.current;
+    const version = ++listVersion.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await dashboardApi.getApplications();
+      if (epoch !== session.current || version !== listVersion.current) return;
+      setApplications((response.data || []).map(toApplicationSummary));
+    } catch (failure) {
+      if (epoch !== session.current || version !== listVersion.current) return;
+      setApplications([]);
+      setError("Failed to fetch applications.");
+    } finally {
+      if (epoch === session.current && version === listVersion.current) setLoading(false);
+    }
+  }, [closeDetail]);
+
+  const checkAdminStatus = useCallback(async (email, epoch) => {
     try {
       const response = await dashboardApi.checkAdmin(email);
-      if (response.data.isAdmin) {
-        setIsAdmin(true);
-        setAdminInfo(response.data.admin);
-        localStorage.setItem("adminEmail", email);
-        fetchApplications();
-      } else {
-        setIsAdmin(false);
-        setError("Access denied. Admin privileges required.");
-        setLoading(false);
-      }
-    } catch (error) {
-      console.error("Error checking admin status:", error);
+      if (epoch !== session.current) return;
+      if (!response.data.isAdmin) throw new Error("Access denied");
+      setIsAdmin(true);
+      setAdminInfo(response.data.admin);
+      localStorage.setItem("adminEmail", email);
+      await fetchApplications();
+    } catch (failure) {
+      if (epoch !== session.current) return;
       setIsAdmin(false);
       setError("Access denied. Admin privileges required.");
       setLoading(false);
     }
-  }, []);
+  }, [fetchApplications]);
 
   useEffect(() => {
-    // Check authentication state
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-      if (user) {
-        checkAdminStatus(user.email);
-      } else {
-        setIsAdmin(false);
-        setLoading(false);
-      }
+    const epochRef = session;
+    const unsubscribe = onAuthStateChanged(auth, user => {
+      const epoch = ++epochRef.current;
+      listVersion.current++;
+      closeDetail();
+      setApplications([]); setAdminInfo(null); setError(null);
+      setSelectedImage(null); setShowBuildCaseGroups(false); setShowCaseGroups(false);
+      setCurrentUser(user); setIsAdmin(false); setLoading(!!user);
+      if (user) checkAdminStatus(user.email, epoch);
     });
-
-    return () => unsubscribe();
-  }, [checkAdminStatus]);
+    return () => { epochRef.current++; closeDetail(); unsubscribe(); };
+  }, [checkAdminStatus, closeDetail]);
 
   // Fetch case night configuration
   useEffect(() => {
@@ -82,18 +105,6 @@ const AssociatePage = () => {
     };
     fetchCaseNightConfig();
   }, []);
-
-  const fetchApplications = async () => {
-    try {
-      const response = await dashboardApi.getApplications();
-      setApplications(response.data || []);
-      setLoading(false);
-    } catch (error) {
-      console.error("❌ Error fetching applications:", error);
-      setError("Failed to fetch applications.");
-      setLoading(false);
-    }
-  };
 
   const requestSort = (key) => {
     let direction = "ascending";
@@ -165,48 +176,42 @@ const AssociatePage = () => {
     }
   };
 
-  const updateStatus = (applicationId, newStatus, notes = "") => {
-    // Debug: Log admin permissions
-    console.log("🔍 Admin info:", adminInfo);
-    console.log("🔍 Admin role:", adminInfo?.role);
-    console.log("🔍 Admin permissions:", adminInfo?.permissions);
-    console.log("🔍 Can change status:", adminInfo?.permissions?.canChangeStatus);
-
-    // Check if admin has permission to change status
-    // Super admins always have permission, regular admins need explicit permission
-    const hasPermission = adminInfo?.role === "super_admin" || adminInfo?.permissions?.canChangeStatus;
-
-    if (!hasPermission) {
+  const updateStatus = async (applicationId, newStatus, notes = "") => {
+    if (!(adminInfo?.role === "super_admin" || adminInfo?.permissions?.canChangeStatus)) {
       alert("❌ You don't have permission to change application status.");
-      return;
+      return false;
     }
-
-    dashboardApi.updateApplication(applicationId, {
-      status: newStatus,
-      notes: notes
-    })
-      .then((response) => {
-        // The PUT returns the updated application; merge just that one instead of
-        // re-downloading every application (~3 MB at 700 applicants) on each change
-        setApplications((prev) => replaceApplication(prev, response.data));
-        console.log(`✅ Successfully updated application ${applicationId} status to ${newStatus}`);
-      })
-      .catch((error) => {
-        console.error("❌ Error updating status:", error);
-        if (error.response?.data?.error) {
-          alert(`❌ Failed to update status: ${error.response.data.error}`);
-        } else {
-          alert("❌ Failed to update application status. Please try again.");
-        }
-      });
+    if (pendingStatuses.current.has(applicationId)) return false;
+    pendingStatuses.current.add(applicationId);
+    const epoch = session.current;
+    try {
+      const { data } = await dashboardApi.updateApplication(applicationId, { status: newStatus, notes });
+      if (epoch !== session.current) return false;
+      listVersion.current++;
+      setLoading(false);
+      // Only status fields belong to this write. A concurrent comment must not be lost.
+      setApplications(previous => previous.map(app => app._id === applicationId
+        ? { ...app, status: data.status, updatedAt: data.updatedAt } : app));
+      replaceDetail(data);
+      return true;
+    } catch (failure) {
+      if (epoch === session.current) alert(failure.response?.data?.error
+        ? `❌ Failed to update status: ${failure.response.data.error}`
+        : "❌ Failed to update application status. Please try again.");
+      return false;
+    } finally { pendingStatuses.current.delete(applicationId); }
   };
 
-  // Keeps the list (kanban badges) and the open modal's application in sync when comments
-  // are added or deleted. `updater` maps the previous comments array to the next one.
-  const handleCommentsChange = (applicationId, updater) => {
-    const withComments = (app) => ({ ...app, comments: updater(app.comments || []) });
-    setApplications((prev) => prev.map((app) => (app._id === applicationId ? withComments(app) : app)));
-    setSelectedApplication((prev) => (prev && prev._id === applicationId ? withComments(prev) : prev));
+  // Capture the signed-in session so a late comment callback cannot repopulate
+  // state after account switching. The detail hook derives the badge count.
+  const commentEpoch = session.current;
+  const commentView = selection?.viewId;
+  const handleCommentsChange = (applicationId, updater, commentCount) => {
+    if (commentEpoch !== session.current) return;
+    if (!updateComments(applicationId, updater, commentView)) return;
+    listVersion.current++;
+    setLoading(false);
+    setApplications(previous => previous.map(app => app._id === applicationId ? { ...app, commentCount } : app));
   };
 
   if (loading) return <p>Loading applications...</p>;
@@ -271,7 +276,7 @@ const AssociatePage = () => {
               </>
             )}
             <button
-              onClick={fetchApplications}
+              onClick={() => fetchApplications()}
               style={{
                 backgroundColor: "#007bff",
                 color: "white",
@@ -323,12 +328,12 @@ const AssociatePage = () => {
         {selectedTab === 0 ? (
           <TableView
             applications={currentApplications}
-            setSelectedApplication={setSelectedApplication}
+            setSelectedApplication={application => openDetail(application._id)}
             requestSort={requestSort}
             sortConfig={sortConfig}
             updateStatus={updateStatus}
             setSearchTerm={setSearchTerm}
-            setSelectedImage={setSelectedImage}
+            setSelectedImage={image => { if (commentEpoch === session.current) setSelectedImage(image); }}
             currentPage={currentPage}
             totalPages={totalPages}
             totalApplications={filteredApplications.length}
@@ -339,8 +344,8 @@ const AssociatePage = () => {
         ) : (
           <PhasesView
             applications={applications}
-            setSelectedApplication={setSelectedApplication}
-            setApplications={setApplications}
+            setSelectedApplication={application => openDetail(application._id)}
+            updateStatus={updateStatus}
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
             adminInfo={adminInfo}
@@ -348,16 +353,27 @@ const AssociatePage = () => {
         )}
       </div>
 
-      {selectedApplication && (
+      {selection && (selection.application ? (
         <ApplicationDetail
-          application={selectedApplication}
-          onClose={() => setSelectedApplication(null)}
+          key={selection.id}
+          application={selection.application}
+          onClose={closeDetail}
           updateStatus={updateStatus}
           onCommentsChange={handleCommentsChange}
           caseNightConfig={caseNightConfig}
           adminInfo={adminInfo}
         />
-      )}
+      ) : (
+        <div className="modal-overlay">
+          <div className="modal-content" role="dialog" aria-modal="true" aria-label="Application details">
+            <button className="close-button" aria-label="Close application" onClick={closeDetail}>×</button>
+            {selection.loading ? <p role="status">Loading application…</p> : <>
+              <p role="alert">{selection.error}</p>
+              <button className="view-button" onClick={() => openDetail(selection.id)}>Retry</button>
+            </>}
+          </div>
+        </div>
+      ))}
 
       {selectedImage && (
         <ImageModal

@@ -14,7 +14,8 @@ const request = async (method, path, data, config = {}) => {
 
 const dashboardApi = {
   checkAdmin: (email) => request("post", "/admin/check", { email }),
-  getApplications: () => request("get", "/applications/all"),
+  getApplications: () => request("get", "/applications/summaries"),
+  getApplication: (id, signal) => request("get", `/applications/${encodeURIComponent(id)}`, undefined, { signal }),
   // This configuration endpoint is public in the existing application.
   getCaseNightConfig: () => axios.get(`${API_BASE_URL}/api/applications/case-night-config`),
   updateApplication: (id, data) => request("put", `/applications/${id}`, data),

@@ -119,9 +119,7 @@ const TableView = ({
               />
             </td>
             <td>
-              {app.reason.length > 30
-                ? `${app.reason.substring(0, 30)}...`
-                : app.reason}
+              {app.reasonPreview}{app.reasonTruncated ? "..." : ""}
             </td>
 
             <td>

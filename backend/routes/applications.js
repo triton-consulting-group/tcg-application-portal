@@ -4,6 +4,7 @@ const multer = require("multer");
 const multerS3 = require("multer-s3");
 const router = express.Router();
 const Application = require("../models/Application");
+const { summaryPipeline } = require("../services/applicationSummary");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
 const { requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
@@ -450,6 +451,20 @@ router.get("/deadline-status", (req, res) => {
   } catch (error) {
     console.error("Error checking deadline status:", error);
     res.status(500).json({ error: "Failed to check deadline status." });
+  }
+});
+
+// Dashboard summaries only. Keep before /:id so "summaries" is not an ID.
+router.get("/summaries", requireAdminAuth, generalApiLimiter, async (req, res) => {
+  try {
+    addNoStore(res);
+    // On integration with #107, use its selectCycle middleware and cycle filter
+    // here just as on /all and /:id. This branch retains current main's scope.
+    const applications = await Application.aggregate(summaryPipeline());
+    res.json(applications);
+  } catch (error) {
+    console.error("Error fetching application summaries:", error);
+    res.status(500).json({ error: "Failed to fetch application summaries." });
   }
 });
 

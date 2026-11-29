@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import dashboardApi from "./api";
 
 // 🟢 **PhasesView Component**
-const PhasesView = ({ applications, setSelectedApplication, setApplications, searchTerm, setSearchTerm, adminInfo }) => {
+const PhasesView = ({ applications, setSelectedApplication, updateStatus, searchTerm, setSearchTerm, adminInfo }) => {
   const [phaseGroup, setPhaseGroup] = useState(1);
   const [phasePages, setPhasePages] = useState({});
   const [techFilter, setTechFilter] = useState("all"); // Tech filter state
@@ -193,27 +193,7 @@ const PhasesView = ({ applications, setSelectedApplication, setApplications, sea
         newStatus = currentStatus; // Fallback to current status if title doesn't match
     }
 
-    try {
-      // Update the application status
-      await dashboardApi.updateApplication(applicationId, {
-        status: newStatus,
-        notes: `Moved from ${currentStatus} to ${newStatus} via drag and drop`
-      });
-
-      // Update local state
-      const updatedApplications = applications.map(app =>
-        app._id === applicationId ? { ...app, status: newStatus } : app
-      );
-      setApplications(updatedApplications);
-      console.log(`✅ Successfully moved application ${applicationId} from ${currentStatus} to ${newStatus}`);
-    } catch (error) {
-      console.error("Error updating application status:", error);
-      if (error.response?.data?.error) {
-        alert(`❌ Failed to update status: ${error.response.data.error}`);
-      } else {
-        alert("❌ Failed to update application status. Please try again.");
-      }
-    }
+    await updateStatus(applicationId, newStatus, `Moved from ${currentStatus} to ${newStatus} via drag and drop`);
   };
   //creating two seperate 'phase groups' to show each page in phasesView
   const phasestoShow = phaseGroup === 1 ? phases.slice(0, 3) : phases.slice(3, 7)
@@ -388,7 +368,7 @@ const PhasesView = ({ applications, setSelectedApplication, setApplications, sea
                     }}
                   >
                     {/* Comment Icon Badge */}
-                    {app.comments?.length > 0 && (
+                    {app.commentCount > 0 && (
                       <div
                         style={{
                           position: "absolute",
@@ -405,11 +385,11 @@ const PhasesView = ({ applications, setSelectedApplication, setApplications, sea
                           zIndex: 10,
                           boxShadow: "0 2px 4px rgba(0,0,0,0.2)"
                         }}
-                        title={`${app.comments.length} admin comment(s)`}
-                        aria-label={`Has ${app.comments.length} admin comment(s)`}
+                        title={`${app.commentCount} admin comment(s)`}
+                        aria-label={`Has ${app.commentCount} admin comment(s)`}
                       >
                         <span style={{ color: "white", fontSize: "12px" }}>💬</span>
-                        {app.comments.length > 1 && (
+                        {app.commentCount > 1 && (
                           <span style={{
                             position: "absolute",
                             top: "-4px",
@@ -426,7 +406,7 @@ const PhasesView = ({ applications, setSelectedApplication, setApplications, sea
                             fontWeight: "bold",
                             border: "1px solid #ff6b6b"
                           }}>
-                            {app.comments.length}
+                            {app.commentCount}
                           </span>
                         )}
                       </div>
