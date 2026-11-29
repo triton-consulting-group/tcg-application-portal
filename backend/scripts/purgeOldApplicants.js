@@ -232,7 +232,8 @@ const printSummary = (r, log) => {
 
 // Real deleter used by main: S3 through the shared helper, or the local uploads/ folder.
 const makeDeleteFile = () => {
-  const { deleteFile: s3Delete } = require("../config/s3Config");
+  const { s3Client, S3_CONFIG } = require("../config/s3Config");
+  const { DeleteObjectCommand } = require("@aws-sdk/client-s3");
   return async (file) => {
     if (file.kind === "local") {
       try {
@@ -242,15 +243,14 @@ const makeDeleteFile = () => {
         return e.code === "ENOENT";
       }
     }
-    // The helper logs the raw error (which can include the key); keep that out of our output
-    // Only the error code is kept, for the summary
-    const original = console.error;
-    let code = null;
-    console.error = (...a) => { code = safeReason(a.find((x) => x instanceof Error)); };
-    let ok;
-    try { ok = await s3Delete(file.key); } finally { console.error = original; }
-    if (!ok) throw Object.assign(new Error("s3 delete failed"), { code: code || "Unknown" });
-    return true;
+    if (!s3Client) throw Object.assign(new Error("S3 is not configured"), { code: "S3NotConfigured" });
+    // Call S3 directly so only the error code reaches the summary; the error message can contain the key
+    try {
+      await s3Client.send(new DeleteObjectCommand({ Bucket: S3_CONFIG.bucketName, Key: file.key }));
+      return true;
+    } catch (err) {
+      throw Object.assign(new Error("s3 delete failed"), { code: safeReason(err) });
+    }
   };
 };
 
@@ -308,7 +308,7 @@ const main = async (argv = process.argv.slice(2)) => {
   }
 };
 
-module.exports = { parseArgs, planPurge, executePurge, printPlan, printSummary, toFileRef, main, USAGE };
+module.exports = { parseArgs, planPurge, executePurge, printPlan, printSummary, toFileRef, makeDeleteFile, main, USAGE };
 
 if (require.main === module) {
   main().then((code) => process.exit(code));

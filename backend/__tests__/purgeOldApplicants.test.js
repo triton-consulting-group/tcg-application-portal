@@ -1,4 +1,7 @@
-const { parseArgs, planPurge, executePurge, printPlan, printSummary, toFileRef } = require("../scripts/purgeOldApplicants");
+const { parseArgs, planPurge, executePurge, printPlan, printSummary, toFileRef, makeDeleteFile } = require("../scripts/purgeOldApplicants");
+
+// Only makeDeleteFile reads the S3 config; the rest of the suite injects its own deleteFile.
+jest.mock("../config/s3Config", () => ({ s3Client: { send: jest.fn() }, S3_CONFIG: { bucketName: "test-bucket" } }));
 
 const BUCKET = "https://tcg-bucket.s3.us-west-1.amazonaws.com/";
 const BEFORE = new Date(Date.UTC(2025, 0, 1));
@@ -212,5 +215,25 @@ describe("executePurge", () => {
     const text = lines.join("\n");
     expect(text).not.toMatch(/@example\.com|person\d|Secret_Name|\.pdf|\.png/);
     expect(text).toMatch(/applications deleted: 3/);
+  });
+});
+
+describe("makeDeleteFile (S3)", () => {
+  const { s3Client } = require("../config/s3Config");
+  beforeEach(() => s3Client.send.mockReset());
+
+  test("deletes the decoded key from the configured bucket", async () => {
+    s3Client.send.mockResolvedValueOnce({});
+    await expect(makeDeleteFile()({ kind: "s3", key: "resumes/a b.pdf" })).resolves.toBe(true);
+    expect(s3Client.send.mock.calls[0][0].input).toEqual({ Bucket: "test-bucket", Key: "resumes/a b.pdf" });
+  });
+
+  test("passes on only the error code, never the message that names the file", async () => {
+    s3Client.send.mockRejectedValueOnce(
+      Object.assign(new Error("Access Denied for resumes/Jane_Doe_Resume.pdf"), { name: "AccessDenied" })
+    );
+    const err = await makeDeleteFile()({ kind: "s3", key: "resumes/Jane_Doe_Resume.pdf" }).catch((e) => e);
+    expect(err.code).toBe("AccessDenied");
+    expect(err.message).not.toContain("Jane");
   });
 });
