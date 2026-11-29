@@ -238,6 +238,12 @@ const AssociatePage = () => {
     setSelectedApplication((prev) => (prev && prev._id === applicationId ? withComments(prev) : prev));
   };
 
+  // Removes a deleted application from the list and closes its popup
+  const handleApplicationDeleted = (applicationId) => {
+    setApplications((prev) => prev.filter((app) => app._id !== applicationId));
+    setSelectedApplication(null);
+  };
+
   if (loading) return <p>Loading applications...</p>;
   if (error) return <p style={{ color: "red" }}>{error}</p>;
   if (!isAdmin) return <p style={{ color: "red" }}>Access denied. Admin privileges required.</p>;
@@ -383,6 +389,7 @@ const AssociatePage = () => {
           onClose={() => setSelectedApplication(null)}
           updateStatus={updateStatus}
           onCommentsChange={handleCommentsChange}
+          onDeleted={handleApplicationDeleted}
           caseNightConfig={caseNightConfig}
           adminInfo={adminInfo}
         />
@@ -664,10 +671,12 @@ const ImageModal = ({ imageUrl, onClose }) => (
 );
 
 // 🟢 **ApplicationDetail Component (Updated)**
-const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange }) => {
+const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange, onDeleted }) => {
   const [comments, setComments] = useState(application.comments || []);
   const [deletingCommentIds, setDeletingCommentIds] = useState([]);
   const canDeleteComments = adminInfo?.role === "super_admin" || !!adminInfo?.permissions?.canDeleteComments;
+  const [isDeleting, setIsDeleting] = useState(false);
+  const canDeleteApplication = adminInfo?.role === "super_admin";
 
   // Runs one change on both copies of the comments: this modal's list and the parent's
   // application list (which the kanban badges read). `updater` maps old comments -> new comments.
@@ -751,6 +760,24 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
       alert(error.response?.data?.error || "Failed to delete comment. Please try again.");
     } finally {
       setDeletingCommentIds(prev => prev.filter(id => id !== commentId));
+    }
+  };
+
+  const handleDeleteApplication = async () => {
+    if (!window.confirm(`Delete ${application.fullName}'s application? This permanently removes their application, uploaded files, and case group spot. This cannot be undone.`)) return;
+
+    setIsDeleting(true);
+    try {
+      const authHeaders = await getAdminAuthHeaders();
+      await axios.delete(`${API_BASE_URL}/api/applications/${application._id}`, {
+        headers: authHeaders
+      });
+      onDeleted?.(application._id);
+    } catch (error) {
+      console.error("Error deleting application:", error);
+      alert(error.response?.data?.error || "Failed to delete application. Please try again.");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -1139,6 +1166,28 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
             )}
           </div>
         </div>
+
+        {/* Delete Application (super admins only) */}
+        {canDeleteApplication && (
+          <div style={{ marginTop: "20px", textAlign: "right" }}>
+            <button
+              onClick={handleDeleteApplication}
+              disabled={isDeleting}
+              style={{
+                backgroundColor: "transparent",
+                color: "#dc3545",
+                border: "1px solid #dc3545",
+                borderRadius: "4px",
+                padding: "8px 12px",
+                fontSize: "14px",
+                cursor: isDeleting ? "not-allowed" : "pointer",
+                opacity: isDeleting ? 0.6 : 1
+              }}
+            >
+              {isDeleting ? "Deleting..." : "Delete Application"}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

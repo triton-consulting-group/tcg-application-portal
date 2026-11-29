@@ -4,14 +4,17 @@ const multer = require("multer");
 const multerS3 = require("multer-s3");
 const router = express.Router();
 const Application = require("../models/Application");
+const CaseGroupAssignment = require("../models/CaseGroupAssignment");
+const CaseGroupEditLog = require("../models/CaseGroupEditLog");
+const DeletedApplication = require("../models/DeletedApplication");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
-const { requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
+const { requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, requireSuperAdmin, getVerifiedEmail } = require("../middleware/adminPermissions");
 const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
-const { requireFileAccess } = require("../middleware/fileAccess");
+const { requireFileAccess, toFileKey } = require("../middleware/fileAccess");
 const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
 const DEADLINE_CONFIG = require("../config/deadlineConfig");
-const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = require("../config/s3Config");
+const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, deleteFile, isS3Configured } = require("../config/s3Config");
 const { normalizePhone } = require("../utils/phone");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 
@@ -835,6 +838,53 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, async 
   } catch (error) {
     console.error("❌ Error deleting comment:", error);
     res.status(500).json({ error: "❌ Failed to delete comment." });
+  }
+});
+
+// Super admins only: permanently delete an application, its case group spot, and its uploaded files
+router.delete("/:id", requireAdminAuth, requireSuperAdmin, generalApiLimiter, async (req, res) => {
+  try {
+    addNoStore(res);
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ error: "❌ Invalid application id." });
+    }
+
+    const application = await Application.findById(id).lean();
+    if (!application) {
+      return res.status(404).json({ error: "❌ Application not found" });
+    }
+    const assignments = await CaseGroupAssignment.find({ applicationId: application._id }).lean();
+
+    // Save a copy first; if this fails, nothing has been deleted yet
+    await DeletedApplication.create({ application, caseGroupAssignments: assignments, deletedBy: req.admin.email });
+
+    const deleted = await Application.findByIdAndDelete(id);
+    if (!deleted) {
+      return res.status(404).json({ error: "❌ Application not found" }); // someone else just deleted it
+    }
+
+    // Take them out of their case group, logged the same way as a hand removal
+    if (assignments.length > 0) {
+      await CaseGroupAssignment.deleteMany({ applicationId: application._id });
+      await CaseGroupEditLog.insertMany(assignments.map((a) => ({
+        action: "remove", applicationId: a.applicationId, applicantName: a.applicantName, from: a.groupId, by: req.admin.email
+      })));
+    }
+
+    // Best-effort: a file that fails to delete is logged by deleteFile and doesn't block the delete
+    if (isS3Configured()) {
+      for (const field of ["resume", "transcript", "image"]) {
+        const key = toFileKey(application[field]);
+        if (key) await deleteFile(key);
+      }
+    }
+
+    console.log("Application deleted", { applicationId: id, deletedBy: req.admin.email });
+    res.json({ message: "✅ Application deleted successfully" });
+  } catch (error) {
+    console.error("❌ Error deleting application:", error);
+    res.status(500).json({ error: "❌ Failed to delete application." });
   }
 });
 
