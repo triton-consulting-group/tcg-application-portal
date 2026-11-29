@@ -121,6 +121,26 @@ test("a stream error is passed on", async () => {
   expect((await pending).err.message).toBe("boom");
 });
 
+test("an error after the hand-off reaches the inner storage instead of leaving it waiting", async () => {
+  // Like multer-s3: consume the stream and report a stream error through the callback.
+  const inner = {
+    _handleFile: jest.fn((req, file, cb) => {
+      file.stream.on("data", () => {});
+      file.stream.on("error", (err) => cb(err));
+      file.stream.on("end", () => cb(null, { ok: true }));
+    }),
+    _removeFile: jest.fn()
+  };
+  const source = new PassThrough();
+  const pending = run(withSignatureCheck(inner), "a.pdf", source);
+  source.write(Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(2000, 0x41)]));
+  await new Promise((r) => setImmediate(r));
+  expect(inner._handleFile).toHaveBeenCalled();
+  source.destroy(new Error("client aborted"));
+  const { err } = await pending;
+  expect(err.message).toBe("client aborted");
+});
+
 test("_removeFile delegates", () => {
   const inner = makeInner();
   const cb = jest.fn();

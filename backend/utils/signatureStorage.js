@@ -53,7 +53,11 @@ const withSignatureCheck = (inner) => ({
         const replay = new PassThrough();
         replay.write(head);
         if (ended) replay.end();
-        else source.pipe(replay);
+        else {
+          // pipe() does not forward errors; without this an aborted upload leaves the inner storage waiting forever.
+          source.once("error", (err) => replay.destroy(err));
+          source.pipe(replay);
+        }
         // multer defines file.stream as read-only, so hand the inner storage a copy.
         inner._handleFile(req, Object.assign({}, file, { stream: replay }), cb);
       },
