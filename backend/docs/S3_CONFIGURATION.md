@@ -6,19 +6,19 @@ Use `<bucket-name>` and `<region>` below as placeholders. Do not commit real val
 
 ## How files move today
 
-- **Upload:** the browser posts the form to the backend, which writes to S3 with `multer-s3` (`routes/applications.js:79-85`, ACL `private`, SSE `AES256`). The browser never talks to S3 directly, so the bucket needs **no CORS configuration**.
-- **Download:** the frontend calls `GET /api/applications/file-url/*` (`routes/applications.js:507`). The route checks that the caller is an active admin or the applicant who owns the file (`middleware/fileAccess.js`), then returns a 1 hour signed URL (`config/s3Config.js:159-165`). The frontend opens that URL.
-- **Stored value:** the database keeps the full `https://<bucket>.s3.<region>.amazonaws.com/<key>` URL that multer-s3 returns. `toFileKey` (`middleware/fileAccess.js:7`) reduces it to the key before signing. The stored URL is an identifier, not a link to open directly.
+- **Upload:** the browser posts the form to the backend, which writes to S3 with `multer-s3` (`routes/applications.js`, ACL `private`, SSE `AES256`). The browser never talks to S3 directly, so the bucket needs **no CORS configuration**.
+- **Download:** the frontend calls `GET /api/applications/file-url/*` (`routes/applications.js`). The route checks that the caller is an active admin or the applicant who owns the file (`middleware/fileAccess.js`), then returns a 1 hour signed URL (`config/s3Config.js`). The frontend opens that URL.
+- **Stored value:** the database keeps the full `https://<bucket>.s3.<region>.amazonaws.com/<key>` URL that multer-s3 returns. `toFileKey` (`middleware/fileAccess.js`) reduces it to the key before signing. The stored URL is an identifier, not a link to open directly.
 
 ## Prerequisite before turning on Block Public Access
 
 Resumes, transcripts and full-size images already open through signed URLs, so they do not need public reads. One place still uses the stored URL directly:
 
-- `frontend/src/Pages/AssociatePage.js:518` and `:1588` render admin list thumbnails with `<img src={app.image}>`, where `app.image` is the raw stored S3 URL.
+- The list and card thumbnails in `frontend/src/Pages/AssociatePage.js` render with `<img src={app.image}>`, where `app.image` is the raw stored S3 URL.
 
 On a private bucket those two thumbnails return 403 and show a broken image. Nothing else breaks (clicking a thumbnail still opens the signed full-size image). Either:
 
-1. Ship a frontend change that signs thumbnail URLs through `file-url` (as `AssociatePage.js:693` already does for the detail view), then enable Block Public Access, or
+1. Ship a frontend change that signs thumbnail URLs through `file-url` (as the detail view in `AssociatePage.js` already does), then enable Block Public Access, or
 2. Enable it now and accept broken list thumbnails until that fix lands.
 
 Before enabling it, also confirm the bucket has no public-read bucket policy left over from the older version of this guide. Delete any statement with `"Principal": "*"` and `s3:GetObject`.
@@ -33,7 +33,7 @@ Read in `backend/config/s3Config.js` (set them in Railway for production):
 | `AWS_SECRET_ACCESS_KEY` | yes | Secret for that key |
 | `S3_BUCKET_NAME` | yes | If any of these three is missing, the backend uses local storage |
 | `AWS_REGION` | no | Code defaults to `us-west-1`. Set it explicitly to the bucket's region |
-| `CLOUDFRONT_DOMAIN` | no | Only used by `getFileUrl` (`s3Config.js:149`), which no route calls today. Leave unset |
+| `CLOUDFRONT_DOMAIN` | no | Only used by `getFileUrl` (`s3Config.js`), which no route calls today. Leave unset |
 
 ## Bucket setup
 
@@ -98,12 +98,12 @@ Why each action is there:
 
 | Action | Code that needs it |
 | --- | --- |
-| `s3:PutObject` | multer-s3 upload, `routes/applications.js:79` |
-| `s3:PutObjectAcl` | upload sends `acl: 'private'`, `routes/applications.js:83` |
-| `s3:AbortMultipartUpload` | multer-s3 uses `s3.upload`, which goes multipart above 5 MB (file limit is 10 MB, `s3Config.js:100`) and aborts on failure |
-| `s3:GetObject` | signed download URLs, `s3Config.js:161`; a signed URL only works if the signing user can read the object |
-| `s3:DeleteObject` | `deleteFile`, `s3Config.js:171`. No route calls it today; drop it for the tightest policy |
-| `s3:ListBucket` | startup `HeadBucket` probe, `s3Config.js:66-67`. A failure only logs, but the probe needs this permission |
+| `s3:PutObject` | multer-s3 upload, `routes/applications.js` |
+| `s3:PutObjectAcl` | upload sends `acl: 'private'`, `routes/applications.js` |
+| `s3:AbortMultipartUpload` | multer-s3 switches to a multipart upload for larger files (the limit is 10 MB) and aborts it if the upload fails |
+| `s3:GetObject` | signed download URLs, `s3Config.js`; a signed URL only works if the signing user can read the object |
+| `s3:DeleteObject` | `deleteFile` in `config/s3Config.js`. The data retention purge script (`scripts/purgeOldApplicants.js`) deletes files with this key, so keep it |
+| `s3:ListBucket` | startup `HeadBucket` probe, `s3Config.js`. A failure only logs, but the probe needs this permission |
 
 Do not grant `s3:*`, `Resource: "*"`, or any access to the archive bucket. The separate archive bucket (see `ARCHIVE_BUCKET.md`) is deliberately not reachable with this key.
 
@@ -137,11 +137,11 @@ Rotate at least yearly, and whenever someone with access to the Railway variable
   other/
 ```
 
-Keys are built in `routes/applications.js:88-126` as `<folder>/<timestamp>-<sanitised name>`.
+Keys are built in `routes/applications.js` as `<folder>/<timestamp>-<sanitised name>`.
 
 ## Local fallback (development)
 
-With no S3 variables set, files go to `backend/uploads/` and are served from `/uploads` (`server.js:51-54`). The directory is gitignored and not persistent on Railway, so do not use it in production.
+With no S3 variables set, files go to `backend/uploads/` and are served from `/uploads` (`server.js`). The directory is gitignored and not persistent on Railway, so do not use it in production.
 
 ## Verification checklist
 
