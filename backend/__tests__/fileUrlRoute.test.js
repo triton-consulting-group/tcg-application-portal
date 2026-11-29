@@ -12,7 +12,7 @@ jest.mock("../config/s3Config", () => ({
   },
   getFileTypeAndPath: jest.fn(),
   getFileUrl: jest.fn(),
-  getSignedUrl: jest.fn(() => "https://signed.example/url"),
+  getSignedUrl: jest.fn(async () => "https://signed.example/url"),
   isS3Configured: jest.fn(() => false)
 }));
 

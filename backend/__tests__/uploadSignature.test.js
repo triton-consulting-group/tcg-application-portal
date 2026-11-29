@@ -1,13 +1,15 @@
-process.env.AWS_SDK_JS_SUPPRESS_MAINTENANCE_MODE_MESSAGE = "1";
-
 const http = require("http");
 const express = require("express");
 const multer = require("multer");
 const multerS3 = require("multer-s3");
-const AWS = require("aws-sdk");
+const crypto = require("crypto");
+const { S3Client } = require("@aws-sdk/client-s3");
 const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
 
-const CREDS = new AWS.Credentials("AKIDEXAMPLE", "secret");
+const CREDS = { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" };
+
+const hmac = (key, data) => crypto.createHmac("sha256", key).update(data).digest();
+const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
 let fakeS3;
 let fakePort;
@@ -23,19 +25,24 @@ const handleS3 = (req, res) => {
     got[raw[i].toLowerCase()] = Buffer.from(raw[i + 1], "latin1").toString("utf8");
   }
   const auth = got.authorization;
-  const signed = /SignedHeaders=([^,]+)/.exec(auth)[1].split(";");
-  const hr = new AWS.HttpRequest(new AWS.Endpoint(`http://127.0.0.1:${fakePort}`), "us-west-1");
-  hr.method = req.method;
-  hr.path = req.url;
-  hr.headers = {};
-  for (const h of signed) {
-    if (h !== "x-amz-date" && h !== "x-amz-content-sha256") hr.headers[h] = got[h];
-  }
-  hr.headers["X-Amz-Content-Sha256"] = got["x-amz-content-sha256"];
-  const amzDate = got["x-amz-date"];
-  const date = new Date(amzDate.replace(/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/, "$1-$2-$3T$4:$5:$6Z"));
-  new AWS.Signers.V4(hr, "s3", { signatureCache: false }).addAuthorization(CREDS, date);
-  const valid = hr.headers.Authorization === auth;
+  const m = /Credential=[^/]+\/(\d{8})\/([^/]+)\/s3\/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]+)/.exec(auth);
+  const [, day, region, signedList, signature] = m;
+  const signed = signedList.split(";");
+  const [pathPart, query = ""] = req.url.split("?");
+  const canonicalHeaders = signed.map((h) => `${h}:${String(got[h]).trim().replace(/\s+/g, " ")}\n`).join("");
+  const canonicalRequest = [
+    req.method,
+    pathPart,
+    query,
+    canonicalHeaders,
+    signedList,
+    got["x-amz-content-sha256"]
+  ].join("\n");
+  const scope = `${day}/${region}/s3/aws4_request`;
+  const stringToSign = ["AWS4-HMAC-SHA256", got["x-amz-date"], scope, sha256(canonicalRequest)].join("\n");
+  let key = hmac("AWS4" + CREDS.secretAccessKey, day);
+  for (const part of [region, "s3", "aws4_request"]) key = hmac(key, part);
+  const valid = hmac(key, stringToSign).toString("hex") === signature;
   seen = { valid, path: req.url, meta: got["x-amz-meta-originalname"] };
   req.resume();
   req.on("end", () => {
@@ -50,13 +57,12 @@ const handleS3 = (req, res) => {
 };
 
 const buildApp = (metadata) => {
-  const s3 = new AWS.S3({
+  const s3 = new S3Client({
     endpoint: `http://127.0.0.1:${fakePort}`,
-    s3ForcePathStyle: true,
+    forcePathStyle: true,
     credentials: CREDS,
     region: "us-west-1",
-    signatureVersion: "v4",
-    maxRetries: 0
+    maxAttempts: 1
   });
   const upload = multer({
     storage: multerS3({
@@ -70,7 +76,7 @@ const buildApp = (metadata) => {
   });
   const app = express();
   app.post("/", upload.single("resume"), (req, res) => res.json({ ok: true }));
-  app.use((err, req, res, next) => res.status(500).json({ code: err.code || err.message }));
+  app.use((err, req, res, next) => res.status(500).json({ code: err.Code || err.name || err.message }));
   return app;
 };
 

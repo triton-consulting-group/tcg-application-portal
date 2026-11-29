@@ -11,7 +11,7 @@ const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
 const { requireFileAccess } = require("../middleware/fileAccess");
 const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
 const DEADLINE_CONFIG = require("../config/deadlineConfig");
-const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = require("../config/s3Config");
+const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured, getSignedUrl } = require("../config/s3Config");
 const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
 const { normalizePhone } = require("../utils/phone");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
@@ -48,37 +48,10 @@ let storage, upload;
 if (isS3Configured()) {
   console.log("✅ Using S3 storage for file uploads");
   
-  const region = process.env.AWS_REGION || 'us-west-1';
-  
-  // Create a dedicated S3 instance specifically for multer-s3 with bulletproof region config
-  const AWS = require('aws-sdk');
-  
-  // Set global AWS region configuration
-  AWS.config.update({
-    region: region || 'us-west-1',
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-    signatureVersion: 'v4'
-  });
-  
-  // Force AWS SDK to use explicit configuration
-  const multerS3Instance = new AWS.S3({
-    region: region || 'us-west-1',
-    signatureVersion: 'v4',
-    s3ForcePathStyle: false,
-    useAccelerateEndpoint: false
-    // Remove explicit endpoint - let AWS SDK determine it automatically
-  });
-  
-  console.log(`📍 Multer S3 instance region: ${region}`);
   console.log(`🪣 Target bucket: ${S3_CONFIG.bucketName}`);
-  console.log(`� S3 instance config:`, {
-    region: multerS3Instance.config.region,
-    endpoint: multerS3Instance.endpoint?.host || 'auto-detected'
-  });
-  
+
   storage = multerS3({
-    s3: s3, // Use the pre-configured S3 instance from s3Config
+    s3: s3Client,
     bucket: S3_CONFIG.bucketName,
     contentType: multerS3.AUTO_CONTENT_TYPE,
     acl: 'private',
@@ -435,8 +408,7 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
     if (!isS3Configured()) {
       return res.json({ url: `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}` });
     }
-    const { getSignedUrl } = require("../config/s3Config");
-    const signedUrl = getSignedUrl(s3Key, 3600);
+    const signedUrl = await getSignedUrl(s3Key, 3600);
     res.json({ url: signedUrl });
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
