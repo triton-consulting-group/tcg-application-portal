@@ -2,10 +2,10 @@
 // handing it to the real storage (multer-s3 or disk). Only the first few bytes
 // are held in memory; the rest of the upload streams straight through.
 const { PassThrough } = require("stream");
-const { SIGNATURE_BYTES_NEEDED, extensionOf, matchesSignature } = require("./fileSignature");
+const { SIGNATURE_BYTES_NEEDED, matchesFamily, resolveFamily } = require("./fileSignature");
 
 const BAD_CONTENT_MESSAGE =
-  "❌ That file doesn't look like a real PDF/Word/image file. Please re-export it and try again.";
+  "❌ That file doesn't look like a real PDF, Word document or image (JPG, PNG, GIF, WebP). Please re-export it and try again.";
 
 // code lets the route's upload error handler answer with a 400 and this message.
 const uploadRejected = (message) => Object.assign(new Error(message), { code: "UPLOAD_REJECTED" });
@@ -41,11 +41,11 @@ const peek = (stream, needed) =>
 
 const withSignatureCheck = (inner) => ({
   _handleFile(req, file, cb) {
-    const ext = extensionOf(file.originalname);
+    const family = resolveFamily(file.originalname, file.mimetype);
     const source = file.stream;
     peek(source, SIGNATURE_BYTES_NEEDED).then(
       ({ head, ended }) => {
-        if (!matchesSignature(ext, head)) {
+        if (!matchesFamily(family, head)) {
           source.resume(); // drain so busboy can finish the request
           return cb(uploadRejected(BAD_CONTENT_MESSAGE));
         }

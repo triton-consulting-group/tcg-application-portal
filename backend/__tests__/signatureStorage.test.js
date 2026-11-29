@@ -147,3 +147,21 @@ test("_removeFile delegates", () => {
   withSignatureCheck(inner)._removeFile({}, { a: 1 }, cb);
   expect(inner._removeFile).toHaveBeenCalledWith({}, { a: 1 }, cb);
 });
+
+test("with no usable extension the file's MIME type picks the family, and the bytes are still checked", async () => {
+  const mk = (name, mimetype, stream) => Object.defineProperty({ originalname: name, mimetype }, "stream", { value: stream });
+  const attempt = (name, mimetype, body) =>
+    new Promise((resolve) => {
+      const inner = makeInner();
+      const source = new PassThrough();
+      withSignatureCheck(inner)._handleFile({}, mk(name, mimetype, source), (err) => resolve({ err, inner }));
+      source.end(body);
+    });
+  const ok = await attempt("My Resume", "application/pdf", Buffer.from("%PDF-1.4 hello"));
+  expect(ok.err).toBeNull();
+  expect((await ok.inner.received).toString()).toBe("%PDF-1.4 hello");
+  const exe = await attempt("resume", "application/pdf", Buffer.from("MZ this is a program"));
+  expect(exe.err.code).toBe("UPLOAD_REJECTED");
+  const none = await attempt("resume", "application/octet-stream", Buffer.from("%PDF-1.4 hello"));
+  expect(none.err.code).toBe("UPLOAD_REJECTED");
+});

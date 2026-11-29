@@ -50,7 +50,7 @@ const Application = require("../models/Application");
 const applications = require("../routes/applications");
 
 const FRIENDLY =
-  "❌ That file doesn't look like a real PDF/Word/image file. Please re-export it and try again.";
+  "❌ That file doesn't look like a real PDF, Word document or image (JPG, PNG, GIF, WebP). Please re-export it and try again.";
 
 let server;
 let base;
@@ -98,6 +98,8 @@ const put = (name, type, content) => {
   });
 };
 
+// Filter rejections answer before the body is read, so those tests use a small body.
+const smallPdf = Buffer.from("%PDF-1.4 small");
 const realPdf = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(200000, 0x37), Buffer.from("\n%%EOF")]);
 
 describe("content checks on the upload routes", () => {
@@ -153,8 +155,51 @@ describe("content checks on the upload routes", () => {
     expect(mockInner._handleFile).not.toHaveBeenCalled();
   });
 
+  test("a file with no extension sent as application/pdf is accepted when the bytes are a PDF", async () => {
+    await put("My Resume", "application/pdf", realPdf);
+    expect(mockInner._handleFile).toHaveBeenCalledTimes(1);
+    expect(mockInner.bytes.equals(realPdf)).toBe(true);
+  });
+
+  test("a file with no extension and a generic MIME type is rejected by the filter", async () => {
+    const res = await put("My Resume", "application/octet-stream", smallPdf);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/File type \(none\) is not allowed/);
+    expect(mockInner._handleFile).not.toHaveBeenCalled();
+  });
+
+  test("an exe named resume sent as application/pdf is rejected by its bytes", async () => {
+    const res = await put("resume", "application/pdf", Buffer.from("MZ\u0090\u0000 this is a program"));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(FRIENDLY);
+    expect(mockInner._handleFile).not.toHaveBeenCalled();
+  });
+
+  test.each(["jfif", "webp", "rtf"])("a real %s file (JFIF .jfif, WebP named .jpg, RTF named .doc) is accepted", async (which) => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(500, 3)]);
+    const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x10, 0, 0, 0]), Buffer.from("WEBPVP8 "), Buffer.alloc(300, 4)]);
+    const rtf = Buffer.concat([Buffer.from("{\\rtf1\\ansi hello"), Buffer.alloc(100, 0x20)]);
+    const cases = {
+      jfif: ["photo.jfif", "image/jpeg", jpeg],
+      webp: ["photo.jpg", "image/webp", webp],
+      rtf: ["letter.doc", "application/msword", rtf]
+    };
+    const [name, type, body] = cases[which];
+    await put(name, type, body);
+    expect(mockInner._handleFile).toHaveBeenCalledTimes(1);
+    expect(mockInner.bytes.equals(body)).toBe(true);
+  });
+
+  test("HEIC named .jpg is rejected", async () => {
+    const heic = Buffer.concat([Buffer.alloc(4), Buffer.from("ftypheic"), Buffer.alloc(100)]);
+    const res = await put("IMG_0001.jpg", "image/jpeg", heic);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(FRIENDLY);
+    expect(mockInner._handleFile).not.toHaveBeenCalled();
+  });
+
   test("a disallowed extension is still a 400 with a File type message", async () => {
-    const res = await put("setup.exe", "application/x-msdownload", realPdf);
+    const res = await put("setup.exe", "application/x-msdownload", smallPdf);
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/File type \.exe is not allowed/);
     expect(mockInner._handleFile).not.toHaveBeenCalled();

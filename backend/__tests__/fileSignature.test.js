@@ -3,6 +3,7 @@ const {
   SIGNATURE_BYTES_NEEDED,
   extensionOf,
   familyOf,
+  resolveFamily,
   isAllowedExtension,
   matchesSignature
 } = require("../utils/fileSignature");
@@ -20,8 +21,10 @@ const GIF87 = Buffer.from("GIF87a");
 const ZIP = hex(0x50, 0x4b, 0x03, 0x04);
 const OLE = hex(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
 
-test("allowlist is the same set as before and the peek is 1024 bytes", () => {
-  expect([...ALLOWED_EXTENSIONS].sort()).toEqual([".doc", ".docx", ".gif", ".jpeg", ".jpg", ".pdf", ".png"]);
+test("allowlist is the old set plus the JPEG aliases and the peek is 1024 bytes", () => {
+  expect([...ALLOWED_EXTENSIONS].sort()).toEqual(
+    [".doc", ".docx", ".gif", ".jfif", ".jpe", ".jpeg", ".jpg", ".pdf", ".pjp", ".pjpeg", ".png"]
+  );
   expect(SIGNATURE_BYTES_NEEDED).toBe(1024);
 });
 
@@ -29,7 +32,7 @@ test("familyOf groups extensions", () => {
   expect(familyOf(".pdf")).toBe("pdf");
   expect(familyOf(".DOCX")).toBe("word");
   expect(familyOf(".doc")).toBe("word");
-  for (const e of [".jpg", ".jpeg", ".png", ".gif"]) expect(familyOf(e)).toBe("image");
+  for (const e of [".jpg", ".jpeg", ".jfif", ".jpe", ".pjpeg", ".pjp", ".png", ".gif"]) expect(familyOf(e)).toBe("image");
   expect(familyOf(".exe")).toBeNull();
   expect(familyOf("")).toBeNull();
 });
@@ -137,5 +140,53 @@ describe("file names", () => {
     expect(matchesSignature(".exe", Buffer.from("MZ"))).toBe(false);
     expect(matchesSignature(".pdf", "%PDF-1.4")).toBe(false);
     expect(matchesSignature(".pdf", undefined)).toBe(false);
+  });
+});
+
+describe("resolveFamily", () => {
+  test("the extension wins when it is recognised", () => {
+    expect(resolveFamily("a.pdf", "image/png")).toBe("pdf");
+    expect(resolveFamily("a.JFIF", "")).toBe("image");
+  });
+
+  test("falls back to the client MIME type with no or an unknown extension", () => {
+    expect(resolveFamily("My Resume", "application/pdf")).toBe("pdf");
+    expect(resolveFamily("scan.bin", "application/msword")).toBe("word");
+    expect(resolveFamily("photo", "image/webp")).toBe("image");
+    expect(resolveFamily("photo", "image/pjpeg; charset=x")).toBe("image");
+    expect(resolveFamily("a", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")).toBe("word");
+  });
+
+  test("returns null when neither says anything usable", () => {
+    expect(resolveFamily("My Resume", "application/octet-stream")).toBeNull();
+    expect(resolveFamily("setup.exe", "application/x-msdownload")).toBeNull();
+    expect(resolveFamily("", "")).toBeNull();
+    expect(resolveFamily(undefined, undefined)).toBeNull();
+  });
+});
+
+describe("WebP, RTF and HEIC", () => {
+  const webp = Buffer.concat([Buffer.from("RIFF"), hex(0x24, 0, 0, 0), Buffer.from("WEBPVP8 "), filler(32)]);
+  const wave = Buffer.concat([Buffer.from("RIFF"), hex(0x24, 0, 0, 0), Buffer.from("WAVEfmt "), filler(32)]);
+  const heic = Buffer.concat([hex(0, 0, 0, 0x18), Buffer.from("ftypheic"), filler(32)]);
+  const rtf = Buffer.from("{\\rtf1\\ansi\\deff0 hello}");
+
+  test("WebP is accepted for any image extension, other RIFF is not", () => {
+    for (const ext of [".jpg", ".png", ".gif"]) expect(matchesSignature(ext, webp)).toBe(true);
+    expect(matchesSignature(".jpg", wave)).toBe(false);
+    expect(matchesSignature(".jpg", webp.subarray(0, 11))).toBe(false);
+    expect(matchesSignature(".pdf", webp)).toBe(false);
+  });
+
+  test("RTF is accepted for .doc and .docx only at offset 0", () => {
+    expect(matchesSignature(".doc", rtf)).toBe(true);
+    expect(matchesSignature(".docx", rtf)).toBe(true);
+    expect(matchesSignature(".doc", Buffer.concat([filler(3), rtf]))).toBe(false);
+    expect(matchesSignature(".pdf", rtf)).toBe(false);
+  });
+
+  test("HEIC stays rejected", () => {
+    expect(matchesSignature(".jpg", heic)).toBe(false);
+    expect(matchesSignature(".png", heic)).toBe(false);
   });
 });
