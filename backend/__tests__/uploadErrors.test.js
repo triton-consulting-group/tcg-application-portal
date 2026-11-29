@@ -89,7 +89,7 @@ afterEach(() => {
 const form = (fields, file) => {
   const fd = new FormData();
   for (const [k, v] of Object.entries(fields)) fd.append(k, v);
-  fd.append("resume", new Blob(["data"], { type: file.type }), file.name);
+  fd.append("resume", new Blob(["%PDF-1.4 data"], { type: file.type }), file.name);
   return fd;
 };
 
