@@ -83,6 +83,13 @@ describe("toFileRef", () => {
     expect(toFileRef("/uploads/a.pdf")).toEqual({ kind: "local", key: "uploads/a.pdf" });
     expect(toFileRef(null)).toBeNull();
   });
+  test("decodes percent-encoded URL keys", () => {
+    expect(toFileRef(`${BUCKET}resumes/1-My%20Resume.pdf`).key).toBe("resumes/1-My Resume.pdf");
+    expect(toFileRef(`${BUCKET}resumes/1-Jos%C3%A9.pdf`).key).toBe("resumes/1-José.pdf");
+  });
+  test("flags a malformed escape instead of guessing", () => {
+    expect(toFileRef(`${BUCKET}resumes/1-%E0%A4%A.pdf`)).toMatchObject({ kind: "s3", key: null, error: "InvalidKey" });
+  });
 });
 
 describe("planPurge (dry run)", () => {
@@ -150,6 +157,30 @@ describe("executePurge", () => {
     const r = await executePurge({ models, plan, deleteFile: async () => true });
     expect(models.Application.deleteMany).not.toHaveBeenCalled();
     expect(r).toMatchObject({ batchErrors: 1, applicationsKept: 2, failed: true });
+  });
+
+  test("a malformed stored key keeps the application and is not sent to deleteFile", async () => {
+    const apps = makeApps(1);
+    apps[0].resume = `${BUCKET}resumes/1-%E0%A4%A.pdf`;
+    const models = makeModels(apps);
+    const plan = await planPurge({ models, before: BEFORE });
+    const deleteFile = jest.fn(async () => true);
+    const r = await executePurge({ models, plan, deleteFile });
+    expect(models.live).toHaveLength(1);
+    expect(r.failureReasons).toEqual({ InvalidKey: 1 });
+    expect(deleteFile).toHaveBeenCalledTimes(2);
+  });
+
+  test("failure reasons are counted by error code only", async () => {
+    const models = makeModels(makeApps(2));
+    const plan = await planPurge({ models, before: BEFORE });
+    const deleteFile = async () => { throw Object.assign(new Error("Secret_Name.pdf denied"), { code: "AccessDenied" }); };
+    const r = await executePurge({ models, plan, deleteFile });
+    expect(r.failureReasons).toEqual({ AccessDenied: 4 });
+    const lines = [];
+    printSummary(r, (l) => lines.push(l));
+    expect(lines.join("\n")).toMatch(/file delete failures by reason: AccessDenied=4/);
+    expect(lines.join("\n")).not.toMatch(/Secret_Name/);
   });
 
   test("skip-files never calls deleteFile", async () => {

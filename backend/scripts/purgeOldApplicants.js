@@ -62,7 +62,13 @@ const parseArgs = (argv) => {
 const toFileRef = (value) => {
   if (!value || typeof value !== "string") return null;
   if (value.includes("amazonaws.com/")) {
-    return { kind: "s3", key: value.split("amazonaws.com/")[1].replace(/^\/+/, "") };
+    // Location URLs from the upload library are percent-encoded; the object is stored under the decoded key
+    const raw = value.split("amazonaws.com/")[1].replace(/^\/+/, "");
+    try {
+      return { kind: "s3", key: raw.split("/").map(decodeURIComponent).join("/") };
+    } catch (e) {
+      return { kind: "s3", key: null, error: "InvalidKey" }; // never guess: the application is kept
+    }
   }
   if (value.startsWith("/uploads/")) return { kind: "local", key: value.replace(/^\/+/, "") };
   return { kind: "s3", key: value.replace(/^\/+/, "") };
@@ -138,6 +144,12 @@ const printPlan = (plan, log) => {
   log(`  applicant login records (User, role applicant): ${c.users}`);
 };
 
+// Error code or name only, never message text (which can contain keys)
+const safeReason = (e) => {
+  const r = e && (e.code || e.name);
+  return typeof r === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(r) ? r : "Unknown";
+};
+
 // Deletes batch by batch. An application whose file deletion failed is kept so it can be retried.
 const executePurge = async ({
   models, plan, deleteFile, log = () => {}, batchSize = DEFAULT_BATCH_SIZE, skipFiles = false
@@ -145,7 +157,8 @@ const executePurge = async ({
   const { Application, CaseGroupAssignment, CaseGroupBackup, CaseGroupEditLog, User } = models;
   const result = {
     applicationsDeleted: 0, applicationsKept: 0, filesDeleted: 0, filesFailed: 0, filesSkipped: 0,
-    assignmentsDeleted: 0, editLogsDeleted: 0, backupsUpdated: 0, usersDeleted: 0, batchErrors: 0
+    assignmentsDeleted: 0, editLogsDeleted: 0, backupsUpdated: 0, usersDeleted: 0, batchErrors: 0,
+    failureReasons: {}
   };
   const batches = chunk(plan.applications, batchSize);
 
@@ -158,9 +171,17 @@ const executePurge = async ({
       for (const file of app.files) {
         if (skipFiles) { result.filesSkipped++; continue; }
         let deleted = false;
-        try { deleted = (await deleteFile(file)) === true; } catch (e) { deleted = false; }
+        let reason = "Unknown";
+        if (file.error) reason = file.error;
+        else {
+          try { deleted = (await deleteFile(file)) === true; } catch (e) { reason = safeReason(e); }
+        }
         if (deleted) result.filesDeleted++;
-        else { result.filesFailed++; ok = false; }
+        else {
+          result.filesFailed++;
+          result.failureReasons[reason] = (result.failureReasons[reason] || 0) + 1;
+          ok = false;
+        }
       }
       if (ok) deletable.push(app);
       else result.applicationsKept++;
@@ -200,6 +221,8 @@ const printSummary = (r, log) => {
   log(`  applications deleted: ${r.applicationsDeleted}`);
   log(`  applications kept because of a failure (rerun to retry): ${r.applicationsKept}`);
   log(`  files deleted: ${r.filesDeleted}, failed: ${r.filesFailed}, skipped: ${r.filesSkipped}`);
+  const reasons = Object.entries(r.failureReasons || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+  if (reasons) log(`  file delete failures by reason: ${reasons}`);
   log(`  case group assignments deleted: ${r.assignmentsDeleted}`);
   log(`  case group edit log entries deleted: ${r.editLogsDeleted}`);
   log(`  case group backups edited: ${r.backupsUpdated}`);
@@ -220,9 +243,14 @@ const makeDeleteFile = () => {
       }
     }
     // The helper logs the raw error (which can include the key); keep that out of our output
+    // Only the error code is kept, for the summary
     const original = console.error;
-    console.error = () => {};
-    try { return await s3Delete(file.key); } finally { console.error = original; }
+    let code = null;
+    console.error = (...a) => { code = safeReason(a.find((x) => x instanceof Error)); };
+    let ok;
+    try { ok = await s3Delete(file.key); } finally { console.error = original; }
+    if (!ok) throw Object.assign(new Error("s3 delete failed"), { code: code || "Unknown" });
+    return true;
   };
 };
 

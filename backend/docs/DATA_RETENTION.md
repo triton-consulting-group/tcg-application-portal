@@ -24,7 +24,7 @@ Once multi-cycle support (F-1) lands and applications carry a `cycle` field, the
 
 ## Who may run the purge
 
-Only the two club owners, and only after the board has signed off on the cutoff. Running it needs production database and bucket credentials, so nobody else should have them.
+Only the two club owners, and only after the board has signed off on the cutoff. Running it needs production database and bucket credentials, so nobody else should have them. The AWS credentials used must allow `s3:DeleteObject` on the live bucket. If they do not, file deletions fail (the summary shows `AccessDenied`) and the affected applications are kept.
 
 ## Procedure
 
