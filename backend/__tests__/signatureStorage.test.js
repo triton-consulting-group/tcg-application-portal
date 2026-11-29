@@ -47,24 +47,48 @@ test("a real PDF is streamed to the inner storage byte for byte", async () => {
   expect((await inner.received).equals(body)).toBe(true);
 });
 
-test("hands off after 8 bytes without waiting for the whole upload", async () => {
+test("hands off after 1024 bytes without waiting for the whole upload", async () => {
   const inner = makeInner();
   const source = new PassThrough();
   withSignatureCheck(inner)._handleFile({}, makeFile("a.pdf", source), () => {});
   source.write(Buffer.from("%PDF-1.7"));
   await new Promise((r) => setImmediate(r));
+  expect(inner._handleFile).not.toHaveBeenCalled(); // still waiting for more bytes
+  source.write(Buffer.alloc(1100, 0x41));
+  await new Promise((r) => setImmediate(r));
   expect(inner._handleFile).toHaveBeenCalledTimes(1); // source has not ended
   source.end();
 });
 
-test("a file shorter than 8 bytes with a valid header still passes", async () => {
+test("a PDF with junk before the marker is streamed intact", async () => {
+  const inner = makeInner();
+  const body = Buffer.concat([Buffer.alloc(90, 0x20), Buffer.from("%PDF-1.4\n"), Buffer.alloc(5000, 0x42)]);
+  const source = new PassThrough();
+  const pending = run(withSignatureCheck(inner), "a.pdf", source);
+  source.end(body);
+  expect((await pending).err).toBeNull();
+  expect((await inner.received).equals(body)).toBe(true);
+});
+
+test("a short real file (300-byte PNG named .jpg) is checked on what exists and streamed intact", async () => {
+  const inner = makeInner();
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(292, 7)]);
+  const source = new PassThrough();
+  const pending = run(withSignatureCheck(inner), "photo.jpg", source);
+  source.write(png.subarray(0, 100));
+  source.end(png.subarray(100));
+  const { err } = await pending;
+  expect(err).toBeNull();
+  expect((await inner.received).equals(png)).toBe(true);
+});
+
+test("%PDF- after the first 1024 bytes is rejected", async () => {
   const inner = makeInner();
   const source = new PassThrough();
   const pending = run(withSignatureCheck(inner), "a.pdf", source);
-  source.end(Buffer.from("%PDF-"));
-  const { err } = await pending;
-  expect(err).toBeNull();
-  expect((await inner.received).toString()).toBe("%PDF-");
+  source.end(Buffer.concat([Buffer.alloc(1024, 0x41), Buffer.from("%PDF-1.4")]));
+  expect((await pending).err.code).toBe("UPLOAD_REJECTED");
+  expect(inner._handleFile).not.toHaveBeenCalled();
 });
 
 test("a renamed text file is rejected, drained, and never reaches the inner storage", async () => {

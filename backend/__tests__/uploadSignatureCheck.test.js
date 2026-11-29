@@ -130,11 +130,26 @@ describe("content checks on the upload routes", () => {
     expect(mockInner._handleFile).not.toHaveBeenCalled();
   });
 
-  test("a PNG sent as .pdf is rejected before any bytes are read", async () => {
-    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
-    const res = await put("photo.pdf", "image/png", png);
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe(FRIENDLY);
+  test("the client MIME type is ignored: a real PDF sent as image/png is accepted", async () => {
+    await put("resume.pdf", "image/png", realPdf);
+    expect(mockInner.bytes.equals(realPdf)).toBe(true);
+  });
+
+  test("a short real PNG named .jpg is accepted and streamed intact", async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(292, 9)]);
+    await put("photo.jpg", "image/jpeg", png);
+    expect(mockInner.bytes.equals(png)).toBe(true);
+  });
+
+  test("html named .png and a zip named .pdf are rejected", async () => {
+    for (const [name, body] of [
+      ["pic.png", "<html><script>alert(1)</script></html>"],
+      ["doc.pdf", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0])]
+    ]) {
+      const res = await put(name, "application/octet-stream", body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(FRIENDLY);
+    }
     expect(mockInner._handleFile).not.toHaveBeenCalled();
   });
 

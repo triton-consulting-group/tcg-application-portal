@@ -2,109 +2,140 @@ const {
   ALLOWED_EXTENSIONS,
   SIGNATURE_BYTES_NEEDED,
   extensionOf,
+  familyOf,
   isAllowedExtension,
-  isMimeAcceptable,
   matchesSignature
 } = require("../utils/fileSignature");
 const { decodeUploadName } = require("../utils/uploadFilename");
 
 const hex = (...bytes) => Buffer.from(bytes);
-const pad = (head) => Buffer.concat([head, Buffer.alloc(16, 0x41)]);
+const filler = (n) => Buffer.alloc(n, 0x41);
+const withBody = (head) => Buffer.concat([head, filler(64)]);
 
-const VALID = {
-  ".pdf": Buffer.from("%PDF-1.7\n"),
-  ".png": hex(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a),
-  ".jpg": hex(0xff, 0xd8, 0xff, 0xe0),
-  ".jpeg": hex(0xff, 0xd8, 0xff, 0xdb),
-  ".gif": Buffer.from("GIF89a"),
-  ".docx": hex(0x50, 0x4b, 0x03, 0x04),
-  ".doc": hex(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1)
-};
+const PDF = Buffer.from("%PDF-1.7\n");
+const PNG = hex(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+const JPEG = hex(0xff, 0xd8, 0xff, 0xe0);
+const GIF89 = Buffer.from("GIF89a");
+const GIF87 = Buffer.from("GIF87a");
+const ZIP = hex(0x50, 0x4b, 0x03, 0x04);
+const OLE = hex(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
 
-test("allowlist is the same set as before", () => {
+test("allowlist is the same set as before and the peek is 1024 bytes", () => {
   expect([...ALLOWED_EXTENSIONS].sort()).toEqual([".doc", ".docx", ".gif", ".jpeg", ".jpg", ".pdf", ".png"]);
-  expect(SIGNATURE_BYTES_NEEDED).toBe(8);
+  expect(SIGNATURE_BYTES_NEEDED).toBe(1024);
 });
 
-describe("matchesSignature", () => {
-  test.each(Object.keys(VALID))("%s accepts its own header", (ext) => {
-    expect(matchesSignature(ext, pad(VALID[ext]))).toBe(true);
+test("familyOf groups extensions", () => {
+  expect(familyOf(".pdf")).toBe("pdf");
+  expect(familyOf(".DOCX")).toBe("word");
+  expect(familyOf(".doc")).toBe("word");
+  for (const e of [".jpg", ".jpeg", ".png", ".gif"]) expect(familyOf(e)).toBe("image");
+  expect(familyOf(".exe")).toBeNull();
+  expect(familyOf("")).toBeNull();
+});
+
+describe("pdf family", () => {
+  test("accepts %PDF- at the start", () => {
+    expect(matchesSignature(".pdf", withBody(PDF))).toBe(true);
   });
 
-  test("GIF87a is accepted too", () => {
-    expect(matchesSignature(".gif", pad(Buffer.from("GIF87a")))).toBe(true);
+  test("accepts %PDF- after up to ~100 junk bytes", () => {
+    expect(matchesSignature(".pdf", Buffer.concat([filler(100), PDF, filler(64)]))).toBe(true);
   });
 
-  test.each(Object.keys(VALID))("%s rejects a text or exe header", (ext) => {
-    expect(matchesSignature(ext, Buffer.from("MZ\u0090\u0000 not a real file"))).toBe(false);
-    expect(matchesSignature(ext, Buffer.from("hello world, plain text"))).toBe(false);
+  test("accepts %PDF- that ends exactly at byte 1024", () => {
+    expect(matchesSignature(".pdf", Buffer.concat([filler(1024 - 5), Buffer.from("%PDF-")]))).toBe(true);
   });
 
-  test("a header for a different type is rejected", () => {
-    expect(matchesSignature(".pdf", pad(VALID[".png"]))).toBe(false);
-    expect(matchesSignature(".png", pad(VALID[".pdf"]))).toBe(false);
-    expect(matchesSignature(".docx", pad(VALID[".doc"]))).toBe(false);
-    expect(matchesSignature(".doc", pad(VALID[".docx"]))).toBe(false);
+  test("rejects %PDF- that starts after the first 1024 bytes", () => {
+    expect(matchesSignature(".pdf", Buffer.concat([filler(1024), PDF]))).toBe(false);
+    expect(matchesSignature(".pdf", Buffer.concat([filler(1022), PDF]))).toBe(false);
   });
 
-  test.each([".pdf", ".png", ".gif", ".doc", ".docx", ".jpg"])("%s rejects a truncated header", (ext) => {
-    const sigLength = { ".pdf": 5, ".png": 8, ".gif": 6, ".doc": 8, ".docx": 4, ".jpg": 3 }[ext];
-    const truncated = VALID[ext].subarray(0, sigLength - 1);
-    expect(matchesSignature(ext, truncated)).toBe(false);
+  test("rejects a truncated marker, empty input, and other formats", () => {
+    expect(matchesSignature(".pdf", Buffer.from("%PDF"))).toBe(false);
+    expect(matchesSignature(".pdf", Buffer.alloc(0))).toBe(false);
+    expect(matchesSignature(".pdf", withBody(PNG))).toBe(false);
+    expect(matchesSignature(".pdf", withBody(ZIP))).toBe(false);
+  });
+
+  test("a small real PDF (under 1024 bytes) is accepted", () => {
+    expect(matchesSignature(".pdf", Buffer.from("%PDF-1.4\n%%EOF"))).toBe(true);
+  });
+});
+
+describe("word family (.doc and .docx)", () => {
+  test.each([".doc", ".docx"])("%s accepts both OLE and ZIP headers", (ext) => {
+    expect(matchesSignature(ext, withBody(OLE))).toBe(true);
+    expect(matchesSignature(ext, withBody(ZIP))).toBe(true);
+  });
+
+  test.each([".doc", ".docx"])("%s rejects other formats and truncated headers", (ext) => {
+    expect(matchesSignature(ext, withBody(PDF))).toBe(false);
+    expect(matchesSignature(ext, withBody(PNG))).toBe(false);
+    expect(matchesSignature(ext, OLE.subarray(0, 7))).toBe(false);
+    expect(matchesSignature(ext, ZIP.subarray(0, 3))).toBe(false);
     expect(matchesSignature(ext, Buffer.alloc(0))).toBe(false);
   });
 
-  test("fewer than 8 bytes still passes when the whole signature is present", () => {
-    expect(matchesSignature(".pdf", Buffer.from("%PDF-"))).toBe(true);
-    expect(matchesSignature(".jpg", hex(0xff, 0xd8, 0xff))).toBe(true);
+  test("signatures must be at offset 0", () => {
+    expect(matchesSignature(".docx", Buffer.concat([filler(4), ZIP]))).toBe(false);
+  });
+});
+
+describe("image family", () => {
+  test.each([".jpg", ".jpeg", ".png", ".gif"])("%s accepts any of the image headers", (ext) => {
+    for (const head of [JPEG, PNG, GIF87, GIF89]) expect(matchesSignature(ext, withBody(head))).toBe(true);
   });
 
+  test("a PNG saved as .jpg is fine", () => {
+    expect(matchesSignature(".jpg", withBody(PNG))).toBe(true);
+  });
+
+  test.each([".jpg", ".jpeg", ".png", ".gif"])("%s rejects non-images", (ext) => {
+    expect(matchesSignature(ext, Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBe(false);
+    expect(matchesSignature(ext, withBody(PDF))).toBe(false);
+    expect(matchesSignature(ext, withBody(ZIP))).toBe(false);
+    expect(matchesSignature(ext, PNG.subarray(0, 7))).toBe(false);
+    expect(matchesSignature(ext, JPEG.subarray(0, 2))).toBe(false);
+    expect(matchesSignature(ext, Buffer.alloc(0))).toBe(false);
+  });
+
+  test("a PDF marker later in the file does not make an image", () => {
+    expect(matchesSignature(".png", Buffer.concat([filler(10), PDF]))).toBe(false);
+  });
+});
+
+describe("things that must still be rejected", () => {
+  const exe = Buffer.from("MZ\u0090\u0000\u0003\u0000\u0000\u0000 This program cannot be run in DOS mode");
+  const html = Buffer.from("<!DOCTYPE html><html><body>hi</body></html>");
+  const text = Buffer.from("hello world, plain text");
+  const script = Buffer.from("#!/bin/sh\necho hi\n");
+
+  test.each([".pdf", ".png", ".jpg", ".gif", ".doc", ".docx"])("%s rejects exe, html, text and script content", (ext) => {
+    for (const body of [exe, html, text, script]) expect(matchesSignature(ext, body)).toBe(false);
+  });
+});
+
+describe("file names", () => {
   test("extension case does not matter", () => {
-    expect(matchesSignature(extensionOf("RESUME.PDF"), pad(VALID[".pdf"]))).toBe(true);
-    expect(matchesSignature(".JPG", pad(VALID[".jpg"]))).toBe(true);
+    expect(matchesSignature(extensionOf("RESUME.PDF"), withBody(PDF))).toBe(true);
+    expect(matchesSignature(".JPG", withBody(JPEG))).toBe(true);
   });
 
-  test("accented file names from the upload helper keep their extension", () => {
+  test("accented and non-English names from the upload helper keep their extension", () => {
     const raw = Buffer.from("Résumé_José.pdf", "utf8").toString("latin1"); // what multer hands us
     const ext = extensionOf(decodeUploadName(raw));
     expect(ext).toBe(".pdf");
-    expect(matchesSignature(ext, pad(VALID[".pdf"]))).toBe(true);
+    expect(matchesSignature(ext, withBody(PDF))).toBe(true);
     expect(extensionOf(decodeUploadName(Buffer.from("简历.PDF", "utf8").toString("latin1")))).toBe(".pdf");
   });
 
   test("unknown extensions and non-buffers never match", () => {
+    expect(isAllowedExtension(".exe")).toBe(false);
+    expect(isAllowedExtension(".PDF")).toBe(true);
     expect(matchesSignature(".exe", Buffer.from("MZ"))).toBe(false);
     expect(matchesSignature(".pdf", "%PDF-1.4")).toBe(false);
     expect(matchesSignature(".pdf", undefined)).toBe(false);
-  });
-});
-
-describe("isMimeAcceptable", () => {
-  test("accepts the matching MIME type", () => {
-    expect(isMimeAcceptable(".pdf", "application/pdf")).toBe(true);
-    expect(isMimeAcceptable(".JPG", "image/jpeg")).toBe(true);
-    expect(isMimeAcceptable(".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")).toBe(true);
-    expect(isMimeAcceptable(".doc", "application/msword")).toBe(true);
-  });
-
-  test("accepts generic or missing MIME types", () => {
-    for (const ext of ALLOWED_EXTENSIONS) {
-      expect(isMimeAcceptable(ext, "application/octet-stream")).toBe(true);
-      expect(isMimeAcceptable(ext, "")).toBe(true);
-      expect(isMimeAcceptable(ext, undefined)).toBe(true);
-    }
-  });
-
-  test("rejects a MIME type that belongs to another extension", () => {
-    expect(isMimeAcceptable(".pdf", "image/png")).toBe(false);
-    expect(isMimeAcceptable(".png", "application/pdf")).toBe(false);
-    expect(isMimeAcceptable(".pdf", "text/plain")).toBe(false);
-    expect(isMimeAcceptable(".docx", "application/msword")).toBe(false);
-  });
-
-  test("rejects extensions outside the allowlist", () => {
-    expect(isAllowedExtension(".exe")).toBe(false);
-    expect(isMimeAcceptable(".exe", "application/octet-stream")).toBe(false);
-    expect(isMimeAcceptable("", "")).toBe(false);
   });
 });

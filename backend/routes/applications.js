@@ -13,8 +13,8 @@ const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
 const DEADLINE_CONFIG = require("../config/deadlineConfig");
 const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured, getSignedUrl } = require("../config/s3Config");
 const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
-const { extensionOf, isAllowedExtension, isMimeAcceptable } = require("../utils/fileSignature");
-const { withSignatureCheck, uploadRejected, BAD_CONTENT_MESSAGE } = require("../utils/signatureStorage");
+const { extensionOf, isAllowedExtension } = require("../utils/fileSignature");
+const { withSignatureCheck, uploadRejected } = require("../utils/signatureStorage");
 const { normalizePhone } = require("../utils/phone");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 
@@ -88,15 +88,12 @@ if (isS3Configured()) {
 upload = multer({
   storage: withSignatureCheck(storage),
   limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize },
-  // Cheap checks on what the client claims. The file's leading bytes are
-  // checked by withSignatureCheck once the stream starts.
+  // Only the extension is checked here. The client MIME type is client-controlled and not trusted;
+  // the file's leading bytes are checked by withSignatureCheck once the stream starts.
   fileFilter: (req, file, cb) => {
     const ext = extensionOf(decodeUploadName(file.originalname));
     if (!isAllowedExtension(ext)) {
       return cb(uploadRejected(`❌ File type ${ext || "(none)"} is not allowed. Please upload a PDF, Word document, or image (JPG, PNG, GIF).`), false);
-    }
-    if (!isMimeAcceptable(ext, file.mimetype)) {
-      return cb(uploadRejected(BAD_CONTENT_MESSAGE), false);
     }
     cb(null, true);
   }
