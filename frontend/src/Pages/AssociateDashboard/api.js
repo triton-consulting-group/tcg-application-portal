@@ -11,15 +11,18 @@ const request = async (method, path, data, config = {}) => {
     ? axios[method](url, options)
     : axios[method](url, data, options);
 };
+const scoped = (cycle, config = {}) => cycle ? { ...config, params: { ...config.params, cycle } } : config;
 
 const dashboardApi = {
   checkAdmin: (email) => request("post", "/admin/check", { email }),
-  getApplications: () => request("get", "/applications/all"),
+  getCycles: () => request("get", "/applications/cycles"),
+  getApplications: (cycle) => request("get", "/applications/summaries", undefined, scoped(cycle)),
+  getApplication: (id, signal, cycle) => request("get", `/applications/${encodeURIComponent(id)}`, undefined, scoped(cycle, { signal })),
   // This configuration endpoint is public in the existing application.
   getCaseNightConfig: () => axios.get(`${API_BASE_URL}/api/applications/case-night-config`),
-  updateApplication: (id, data) => request("put", `/applications/${id}`, data),
-  addComment: (id, comment) => request("post", `/applications/${id}/comment`, { comment }),
-  deleteComment: (id, commentId) => request("delete", `/applications/${id}/comments/${commentId}`),
+  updateApplication: (id, data, cycle) => request("put", `/applications/${id}`, data, scoped(cycle)),
+  addComment: (id, comment, cycle) => request("post", `/applications/${id}/comment`, { comment }, scoped(cycle)),
+  deleteComment: (id, commentId, cycle) => request("delete", `/applications/${id}/comments/${commentId}`, undefined, scoped(cycle)),
   exportCaseGroups: () => request("get", "/case-groups/export", undefined, { responseType: "blob" }),
   exportPhase: (statuses) => request("get", "/applications/export-by-status", undefined, {
     params: { statuses }, responseType: "blob",
