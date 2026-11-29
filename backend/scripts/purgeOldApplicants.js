@@ -80,6 +80,15 @@ const sumOver = async (ids, fn) => {
   return total;
 };
 
+// A login record belongs to the person, not one application. Keep it when that email
+// still has an application outside the purge (someone who applied again in a later cycle).
+const purgeableUserEmails = async (Application, emails, ids) => {
+  if (!emails.length) return [];
+  const kept = await Application.distinct("email", { email: { $in: emails }, _id: { $nin: ids } });
+  const keep = new Set(kept.map((e) => String(e).toLowerCase()));
+  return emails.filter((e) => !keep.has(String(e).toLowerCase()));
+};
+
 // Read-only: finds what a purge would touch.
 const planPurge = async ({ models, before }) => {
   const { Application, CaseGroupAssignment, CaseGroupBackup, CaseGroupEditLog, User } = models;
@@ -99,6 +108,7 @@ const planPurge = async ({ models, before }) => {
   const ids = applications.map((a) => a.id);
   const emails = applications.map((a) => a.email);
   const times = applications.map((a) => new Date(a.createdAt).getTime());
+  const userEmails = await purgeableUserEmails(Application, emails, ids);
 
   const counts = {
     applications: applications.length,
@@ -106,7 +116,7 @@ const planPurge = async ({ models, before }) => {
     assignments: await sumOver(ids, (p) => CaseGroupAssignment.countDocuments({ applicationId: { $in: p } })),
     editLogs: await sumOver(ids, (p) => CaseGroupEditLog.countDocuments({ applicationId: { $in: p } })),
     backups: await sumOver(ids, (p) => CaseGroupBackup.countDocuments({ "assignments.applicationId": { $in: p } })),
-    users: await sumOver(emails, (p) => User.countDocuments({ email: { $in: p }, role: "applicant" }))
+    users: await sumOver(userEmails, (p) => User.countDocuments({ email: { $in: p }, role: "applicant" }))
   };
   return {
     before,
@@ -158,8 +168,8 @@ const executePurge = async ({
 
     if (deletable.length) {
       const ids = deletable.map((a) => a.id);
-      const emails = deletable.map((a) => a.email);
       try {
+        const emails = await purgeableUserEmails(Application, deletable.map((a) => a.email), ids);
         const a = await CaseGroupAssignment.deleteMany({ applicationId: { $in: ids } });
         result.assignmentsDeleted += a.deletedCount || 0;
         const e = await CaseGroupEditLog.deleteMany({ applicationId: { $in: ids } });

@@ -12,6 +12,8 @@ const makeModels = (apps, calls = []) => {
   const models = {
     Application: {
       find: jest.fn((q) => ({ lean: async () => live.filter((a) => a.createdAt < q.createdAt.$lt) })),
+      distinct: jest.fn(async (field, q) =>
+        live.filter((a) => inList(q.email.$in, a.email) && !inList(q._id.$nin, a._id)).map((a) => a[field])),
       deleteMany: jest.fn(async (q) => {
         calls.push("apps");
         const before = live.length;
@@ -97,6 +99,16 @@ describe("planPurge (dry run)", () => {
     const apps = [...makeApps(2), { ...makeApps(1)[0], _id: "new", createdAt: new Date(Date.UTC(2025, 5, 1)) }];
     const plan = await planPurge({ models: makeModels(apps), before: BEFORE });
     expect(plan.counts.applications).toBe(2);
+  });
+  test("keeps the login record of someone who applied again after the cutoff", async () => {
+    const old = makeApps(2);
+    const reapplied = { ...old[0], _id: "later", createdAt: new Date(Date.UTC(2025, 5, 1)) };
+    const models = makeModels([...old, reapplied]);
+    const plan = await planPurge({ models, before: BEFORE });
+    expect(plan.counts.users).toBe(1);
+    await executePurge({ models, plan, deleteFile: async () => true });
+    expect(models.User.deleteMany).toHaveBeenCalledWith({ email: { $in: ["person1@example.com"] }, role: "applicant" });
+    expect(models.live.map((a) => a._id)).toEqual(["later"]);
   });
 });
 
