@@ -76,8 +76,8 @@ aws s3api put-bucket-lifecycle-configuration --bucket <archive-bucket-name> \
   --lifecycle-configuration file://lifecycle.json
 ```
 
-The 365 days count from the date each object was copied into the archive (not
-its original upload date). If versioning is off, the noncurrent rule does
+The 365 days count from the date each object was first copied into the archive
+(not its original upload date). If versioning is off, the noncurrent rule does
 nothing and is harmless.
 
 ## 3. Permissions for the admin running the script
@@ -112,6 +112,10 @@ node scripts/archiveOldApplicantFiles.js \
   --source-bucket <live-bucket-name> --archive-bucket <archive-bucket-name> \
   --before 2025-09-01 --apply --delete-source
 ```
+
+Re-runs do not re-copy. An object already in the archive with a matching size
+and ETag is skipped and reported as "already archived", so its expiry clock is
+not restarted. Step 3 therefore only verifies and deletes.
 
 `--before` is a UTC date; only files last modified before it are touched.
 Add `--prefix resumes/` (repeatable) to limit the run, and `--region` if the

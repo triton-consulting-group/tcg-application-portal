@@ -114,50 +114,70 @@ async function listObjects(client, bucket, prefix) {
 const cleanEtag = (etag) => String(etag || '').replace(/"/g, '');
 const isMultipart = (etag) => /-\d+$/.test(cleanEtag(etag));
 
+const isNotFound = (err) =>
+  Boolean(err && (err.name === 'NotFound' || (err.$metadata && err.$metadata.httpStatusCode === 404)));
+
+function matches(src, dst) {
+  if (src.ContentLength !== dst.ContentLength) return false;
+  if (isMultipart(src.ETag) || isMultipart(dst.ETag)) return true;
+  return cleanEtag(src.ETag) === cleanEtag(dst.ETag);
+}
+
+// Returns { deleted, alreadyArchived }. An object already in the archive with a
+// matching size/ETag is not copied again, so its LastModified (and therefore
+// the archive bucket's expiry clock) is left alone.
 async function archiveOne({ client, sourceBucket, archiveBucket, obj, deleteSource }) {
   const key = obj.Key;
   if ((obj.Size || 0) > MAX_COPY_SIZE) {
     throw new Error('object is larger than 5 GB, not supported by this script');
   }
-  const copySource = `${sourceBucket}/${key.split('/').map(encodeURIComponent).join('/')}`;
-  await client.send(new CopyObjectCommand({
-    Bucket: archiveBucket,
-    Key: key,
-    CopySource: copySource,
-    MetadataDirective: 'COPY',
-    ServerSideEncryption: 'AES256'
-  }));
+  const src = await client.send(new HeadObjectCommand({ Bucket: sourceBucket, Key: key }));
 
-  const [src, dst] = await Promise.all([
-    client.send(new HeadObjectCommand({ Bucket: sourceBucket, Key: key })),
-    client.send(new HeadObjectCommand({ Bucket: archiveBucket, Key: key }))
-  ]);
-  if (src.ContentLength !== dst.ContentLength) {
-    throw new Error(`verify failed: size mismatch (${src.ContentLength} vs ${dst.ContentLength})`);
+  let existing = null;
+  try {
+    existing = await client.send(new HeadObjectCommand({ Bucket: archiveBucket, Key: key }));
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
   }
-  if (!isMultipart(src.ETag) && !isMultipart(dst.ETag) && cleanEtag(src.ETag) !== cleanEtag(dst.ETag)) {
-    throw new Error('verify failed: ETag mismatch');
+
+  const alreadyArchived = Boolean(existing && matches(src, existing));
+  if (!alreadyArchived) {
+    const copySource = `${sourceBucket}/${key.split('/').map(encodeURIComponent).join('/')}`;
+    await client.send(new CopyObjectCommand({
+      Bucket: archiveBucket,
+      Key: key,
+      CopySource: copySource,
+      MetadataDirective: 'COPY',
+      ServerSideEncryption: 'AES256'
+    }));
+    const dst = await client.send(new HeadObjectCommand({ Bucket: archiveBucket, Key: key }));
+    if (src.ContentLength !== dst.ContentLength) {
+      throw new Error(`verify failed: size mismatch (${src.ContentLength} vs ${dst.ContentLength})`);
+    }
+    if (!matches(src, dst)) {
+      throw new Error('verify failed: ETag mismatch');
+    }
   }
 
   if (deleteSource) {
     await client.send(new DeleteObjectCommand({ Bucket: sourceBucket, Key: key }));
-    return { deleted: true };
+    return { deleted: true, alreadyArchived };
   }
-  return { deleted: false };
+  return { deleted: false, alreadyArchived };
 }
 
 async function archiveObjects({ client, sourceBucket, archiveBucket, objects, apply, deleteSource, verbose, log = () => {} }) {
-  const result = { total: objects.length, bytes: 0, copied: 0, verified: 0, deleted: 0, failed: 0, errors: [] };
+  const result = { total: objects.length, bytes: 0, copied: 0, alreadyArchived: 0, verified: 0, deleted: 0, failed: 0, errors: [] };
   for (const o of objects) result.bytes += o.Size || 0;
   if (!apply) return result;
 
   for (const obj of objects) {
     try {
       const r = await archiveOne({ client, sourceBucket, archiveBucket, obj, deleteSource });
-      result.copied++;
+      if (r.alreadyArchived) result.alreadyArchived++; else result.copied++;
       result.verified++;
       if (r.deleted) result.deleted++;
-      if (verbose) log(`archived ${obj.Key}${r.deleted ? ' (source deleted)' : ''}`);
+      if (verbose) log(`${r.alreadyArchived ? 'already archived' : 'archived'} ${obj.Key}${r.deleted ? ' (source deleted)' : ''}`);
     } catch (err) {
       result.failed++;
       result.errors.push({ key: obj.Key, message: err.message });
@@ -186,7 +206,7 @@ async function main(argv = process.argv.slice(2), { client, log = console.log, e
   log(`Cutoff: objects last modified before ${opts.before} (UTC)`);
 
   let failed = 0;
-  const totals = { total: 0, bytes: 0, copied: 0, deleted: 0 };
+  const totals = { total: 0, bytes: 0, copied: 0, alreadyArchived: 0, deleted: 0 };
   const allErrors = [];
   for (const prefix of opts.prefixes) {
     let selected;
@@ -209,17 +229,18 @@ async function main(argv = process.argv.slice(2), { client, log = console.log, e
       log
     });
     log(`${prefix}  objects: ${r.total}  bytes: ${r.bytes}` +
-      (opts.apply ? `  copied: ${r.copied}  deleted: ${r.deleted}  failed: ${r.failed}` : ''));
+      (opts.apply ? `  copied: ${r.copied}  already archived: ${r.alreadyArchived}  deleted: ${r.deleted}  failed: ${r.failed}` : ''));
     totals.total += r.total;
     totals.bytes += r.bytes;
     totals.copied += r.copied;
+    totals.alreadyArchived += r.alreadyArchived;
     totals.deleted += r.deleted;
     failed += r.failed;
     allErrors.push(...r.errors);
   }
 
   log(`Total  objects: ${totals.total}  bytes: ${totals.bytes}` +
-    (opts.apply ? `  copied: ${totals.copied}  deleted: ${totals.deleted}  failed: ${failed}` : ''));
+    (opts.apply ? `  copied: ${totals.copied}  already archived: ${totals.alreadyArchived}  deleted: ${totals.deleted}  failed: ${failed}` : ''));
   if (allErrors.length) {
     errLog(`${allErrors.length} object(s) failed. Re-run with --verbose to see keys and reasons.`);
     if (opts.verbose) allErrors.forEach((e) => errLog(`  ${e.key}: ${e.message}`));

@@ -4,8 +4,11 @@ const {
 
 const base = ["--source-bucket", "src", "--archive-bucket", "arch", "--before", "2025-01-01"];
 
-function makeClient({ pages = {}, heads = {}, failCopy = new Set() } = {}) {
+// Archive HeadObject: uses heads[key].archive if given (object already there),
+// else NotFound until the key has been copied, then a default matching object.
+function makeClient({ pages = {}, heads = {}, failCopy = new Set(), archiveHeadErrors = {} } = {}) {
   const calls = [];
+  const copied = new Set();
   return {
     calls,
     async send(cmd) {
@@ -21,11 +24,18 @@ function makeClient({ pages = {}, heads = {}, failCopy = new Set() } = {}) {
         }
         case "CopyObjectCommand":
           if (failCopy.has(input.Key)) throw new Error("copy denied");
+          copied.add(input.Key);
           return {};
         case "HeadObjectCommand": {
           const h = heads[input.Key] || {};
-          const side = input.Bucket === "arch" ? h.archive : h.source;
-          return { ContentLength: 10, ETag: '"a"', ...(side || {}) };
+          if (input.Bucket !== "arch") return { ContentLength: 10, ETag: '"a"', ...(h.source || {}) };
+          if (archiveHeadErrors[input.Key]) throw archiveHeadErrors[input.Key];
+          if (!h.archive && !copied.has(input.Key)) {
+            const e = new Error("NotFound");
+            e.name = "NotFound";
+            throw e;
+          }
+          return { ContentLength: 10, ETag: '"a"', ...(h.archive || {}) };
         }
         case "DeleteObjectCommand":
           return {};
@@ -94,7 +104,7 @@ describe("archiveObjects", () => {
     const c = makeClient();
     const r = await archiveObjects(args(c, { apply: true }));
     expect(count(c, "CopyObjectCommand")).toBe(2);
-    expect(count(c, "HeadObjectCommand")).toBe(4);
+    expect(count(c, "HeadObjectCommand")).toBe(6);
     expect(count(c, "DeleteObjectCommand")).toBe(0);
     expect(r.verified).toBe(2);
     const copy = c.calls.find((x) => x.name === "CopyObjectCommand").input;
@@ -102,8 +112,61 @@ describe("archiveObjects", () => {
     expect(copy.MetadataDirective).toBe("COPY");
     expect(copy.Bucket).toBe("arch");
     expect(copy.CopySource).toBe("src/resumes/a.pdf");
-    const firstHead = c.calls.findIndex((x) => x.name === "HeadObjectCommand");
-    expect(c.calls.findIndex((x) => x.name === "CopyObjectCommand")).toBeLessThan(firstHead);
+    const copyIdx = c.calls.findIndex((x) => x.name === "CopyObjectCommand");
+    const lastHeadForKey = c.calls.map((x, i) => [x, i]).filter(([x]) => x.name === "HeadObjectCommand" && x.input.Key === "resumes/a.pdf" && x.input.Bucket === "arch").pop()[1];
+    expect(copyIdx).toBeLessThan(lastHeadForKey);
+  });
+
+  test("already-archived object is not re-copied, is counted, and can be deleted", async () => {
+    const c = makeClient({ heads: { "resumes/a.pdf": { archive: {} } } });
+    const r = await archiveObjects(args(c, { apply: true, deleteSource: true }));
+    expect(c.calls.filter((x) => x.name === "CopyObjectCommand").map((x) => x.input.Key)).toEqual(["resumes/b.pdf"]);
+    expect(r.alreadyArchived).toBe(1);
+    expect(r.copied).toBe(1);
+    expect(r.deleted).toBe(2);
+    expect(r.failed).toBe(0);
+  });
+
+  test("archive object with a different size is re-copied", async () => {
+    const c = makeClient({ heads: { "resumes/a.pdf": { archive: { ContentLength: 3 } } } });
+    const r = await archiveObjects(args(c, { apply: true, objects: [objs[0]] }));
+    expect(count(c, "CopyObjectCommand")).toBe(1);
+    expect(r.alreadyArchived).toBe(0);
+    // fake keeps returning the mismatched archive object, so verify fails and nothing is deleted
+    expect(r.failed).toBe(1);
+  });
+
+  test("multipart archive object matching on size is treated as already archived", async () => {
+    const c = makeClient({ heads: { "resumes/a.pdf": { source: { ETag: '"m-2"' }, archive: { ETag: '"x-2"' } } } });
+    const r = await archiveObjects(args(c, { apply: true, objects: [objs[0]] }));
+    expect(count(c, "CopyObjectCommand")).toBe(0);
+    expect(r.alreadyArchived).toBe(1);
+  });
+
+  test("HeadObject error other than NotFound fails the object with no copy or delete", async () => {
+    const denied = new Error("denied");
+    denied.name = "AccessDenied";
+    denied.$metadata = { httpStatusCode: 403 };
+    const c = makeClient({ archiveHeadErrors: { "resumes/a.pdf": denied } });
+    const r = await archiveObjects(args(c, { apply: true, deleteSource: true, objects: [objs[0]] }));
+    expect(r.failed).toBe(1);
+    expect(r.errors[0].message).toBe("denied");
+    expect(count(c, "CopyObjectCommand")).toBe(0);
+    expect(count(c, "DeleteObjectCommand")).toBe(0);
+  });
+
+  test("NotFound is detected by name or by 404 status", async () => {
+    const byStatus = new Error("gone");
+    byStatus.name = "UnknownError";
+    byStatus.$metadata = { httpStatusCode: 404 };
+    const byName = new Error("gone");
+    byName.name = "NotFound";
+    for (const err of [byStatus, byName]) {
+      const c = makeClient({ archiveHeadErrors: { "resumes/a.pdf": err } });
+      // after the copy the fake would throw again, so only check the copy was attempted
+      await archiveObjects(args(c, { apply: true, objects: [objs[0]] }));
+      expect(count(c, "CopyObjectCommand")).toBe(1);
+    }
   });
 
   test("delete-source deletes verified objects only", async () => {
