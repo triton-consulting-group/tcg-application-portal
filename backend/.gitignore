@@ -64,21 +64,8 @@ Thumbs.db
 
 # Scripts - Development/Testing Files (Optional)
 # Uncomment the lines below if you want to exclude testing scripts from production
-# scripts/loadTest.js
-# scripts/bottleneckTest.js
-# scripts/optimizedBottleneckTest.js
-# scripts/scalingTest.js
-# scripts/testPagination.js
-# scripts/testFrontendPagination.js
-# scripts/testPaginationWithFirstLast.js
-# scripts/runTests.js
 # scripts/addStatusHistory.js
 # scripts/fixStatusHistory.js
-
-# Analysis Reports (Optional)
-# Uncomment the lines below if you want to exclude test reports
-# scripts/*-analysis-*.txt
-# scripts/*-metrics-*.json
 
 # Uploads
 uploads/ 
