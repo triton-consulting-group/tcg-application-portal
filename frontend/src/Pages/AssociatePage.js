@@ -15,6 +15,10 @@ import CaseGroupsModal from "./ApplicationComponents/CaseGroupsModal";
 // Set to false to revert to the original display (plain status badge/span).
 const ENABLE_INLINE_STATUS_IN_MODAL = true;
 
+// Every application status (keep in sync with backend/models/Application.js)
+const ALL_STATUSES = ["Under Review", "Case Night - Yes", "Case Night - No", "Final Interview - Yes",
+  "Final Interview - No", "Final Interview - Maybe", "Accepted", "Rejected"];
+
 // Helper function to get signed URL for file access (admin-only view)
 const getFileUrl = async (filePath) => {
   if (!filePath) return "";
@@ -47,6 +51,7 @@ const AssociatePage = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [applicationsPerPage] = useState(30);
   const [exporting, setExporting] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
   const [showBuildCaseGroups, setShowBuildCaseGroups] = useState(false);
   const [showCaseGroups, setShowCaseGroups] = useState(false);
   const [caseNightConfig, setCaseNightConfig] = useState(null);
@@ -188,6 +193,35 @@ const AssociatePage = () => {
     }
   };
 
+  const handleExportAll = async () => {
+    setExportingAll(true);
+    try {
+      const headers = await getAdminAuthHeaders();
+      const response = await axios.get(`${API_BASE_URL}/api/applications/export-by-status`, {
+        params: { statuses: ALL_STATUSES.join(',') },
+        responseType: 'blob',
+        headers
+      });
+
+      // Create download link
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `applicants-all-${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+
+      alert("All applicants exported successfully!");
+    } catch (error) {
+      console.error("Error exporting all applicants:", error);
+      alert(await getErrorMessage(error, "Failed to export applicants. Please try again."));
+    } finally {
+      setExportingAll(false);
+    }
+  };
+
   const updateStatus = (applicationId, newStatus, notes = "") => {
     // Debug: Log admin permissions
     console.log("🔍 Admin info:", adminInfo);
@@ -266,6 +300,22 @@ const AssociatePage = () => {
               }}
             >
               {exporting ? "Exporting..." : "Export Case Groups"}
+            </button>
+            <button
+              onClick={handleExportAll}
+              disabled={exportingAll}
+              style={{
+                backgroundColor: "#28a745",
+                color: "white",
+                border: "none",
+                padding: "8px 16px",
+                borderRadius: "4px",
+                cursor: exportingAll ? "not-allowed" : "pointer",
+                fontSize: "14px",
+                opacity: exportingAll ? 0.6 : 1
+              }}
+            >
+              {exportingAll ? "Exporting..." : "Export All Applicants"}
             </button>
             {adminInfo?.role === "super_admin" && (
               <>
