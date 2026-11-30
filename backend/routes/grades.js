@@ -22,6 +22,44 @@ const reviewerEmail = (req) => req.verifiedEmail.toLowerCase();
 const loadStatus = async (id) =>
   mongoose.isValidObjectId(id) ? Application.findById(id).select("status").lean() : null;
 
+// The board's raw data (before per-viewer redaction) is read once and shared by every viewer for
+// SNAPSHOT_TTL_MS, so 50-60 people polling cost the database the same as one. Saving a grade clears it.
+const SNAPSHOT_TTL_MS = 5000;
+let snapshot = null; // { promise, expiresAt }
+
+const loadSnapshot = async () => {
+  const applications = await Application.find({ status: { $in: GRADED_STATUSES } })
+    .select("fullName candidateType status")
+    .sort({ fullName: 1 })
+    .lean();
+  const grades = await Grade.find({ applicationId: { $in: applications.map((a) => a._id) } })
+    .select("applicationId round adminEmail decision")
+    .lean();
+
+  const gradesByKey = new Map();
+  grades.forEach((g) => {
+    const key = `${g.applicationId}:${g.round}`;
+    if (!gradesByKey.has(key)) gradesByKey.set(key, []);
+    gradesByKey.get(key).push(g);
+  });
+  return { applications, gradesByKey };
+};
+
+const getSnapshot = () => {
+  if (!snapshot || Date.now() >= snapshot.expiresAt) {
+    // Requests that arrive while a read is in flight share it instead of starting their own
+    const entry = { promise: loadSnapshot(), expiresAt: Infinity };
+    snapshot = entry;
+    entry.promise.then(
+      () => { entry.expiresAt = Date.now() + SNAPSHOT_TTL_MS; },
+      () => { if (snapshot === entry) snapshot = null; } // a failed read isn't cached
+    );
+  }
+  return snapshot.promise;
+};
+
+const clearSnapshot = () => { snapshot = null; };
+
 // Live progress board: every applicant in a graded round, with blind-grading redaction per viewer
 router.get("/progress", async (req, res) => {
   try {
@@ -29,20 +67,7 @@ router.get("/progress", async (req, res) => {
     const viewerEmail = reviewerEmail(req);
     const canSeeAll = req.admin.role === "super_admin";
 
-    const applications = await Application.find({ status: { $in: GRADED_STATUSES } })
-      .select("fullName candidateType status")
-      .sort({ fullName: 1 })
-      .lean();
-    const grades = await Grade.find({ applicationId: { $in: applications.map((a) => a._id) } })
-      .select("applicationId round adminEmail decision")
-      .lean();
-
-    const gradesByKey = new Map();
-    grades.forEach((g) => {
-      const key = `${g.applicationId}:${g.round}`;
-      if (!gradesByKey.has(key)) gradesByKey.set(key, []);
-      gradesByKey.get(key).push(g);
-    });
+    const { applications, gradesByKey } = await getSnapshot();
 
     const applicants = applications.map((app) => {
       const round = roundForStatus(app.status);
@@ -145,6 +170,7 @@ router.put("/:applicationId", async (req, res) => {
       if (error.code !== 11000) throw error;
       grade = await save();
     }
+    clearSnapshot(); // the next board load shows this grade
     res.json({ round, decision: grade.decision });
   } catch (error) {
     console.error("Error saving grade:", error);
@@ -153,3 +179,4 @@ router.put("/:applicationId", async (req, res) => {
 });
 
 module.exports = router;
+module.exports.clearSnapshot = clearSnapshot; // tests start each case from an empty snapshot

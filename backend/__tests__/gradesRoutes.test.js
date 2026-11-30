@@ -42,6 +42,7 @@ afterAll((done) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  grades.clearSnapshot();
   mockVerifyIdToken.mockRejectedValue(new Error("invalid token"));
 });
 
@@ -287,5 +288,78 @@ describe("GET /progress", () => {
     expect(text).not.toContain("other@ucsd.edu");
     expect(text).not.toContain("third@ucsd.edu");
     expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+});
+
+describe("GET /progress shared snapshot", () => {
+  const applications = [{ _id: APP_A, fullName: "Ada", candidateType: "Tech", status: "Case Night - Yes" }];
+  const myGrade = { applicationId: APP_A, round: "case_study", adminEmail: ME, decision: "Yes" };
+  const otherGrade = { applicationId: APP_A, round: "case_study", adminEmail: "other@ucsd.edu", decision: "No" };
+
+  beforeEach(() => {
+    Application.find.mockReturnValue(query(applications));
+    Grade.find.mockReturnValue(query([myGrade, otherGrade]));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const progressFor = async (email, role) => {
+    signInAs(email, role);
+    const res = await send("GET", "/progress");
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  test("viewers polling at the same time share one database read", async () => {
+    signInAs(ME);
+    const responses = await Promise.all([send("GET", "/progress"), send("GET", "/progress"), send("GET", "/progress")]);
+    responses.forEach((res) => expect(res.status).toBe(200));
+    expect(Application.find).toHaveBeenCalledTimes(1);
+    expect(Grade.find).toHaveBeenCalledTimes(1);
+  });
+
+  test("is reused within 5 seconds and read again after", async () => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(1_000_000);
+    await progressFor(ME);
+    now.mockReturnValue(1_004_999);
+    await progressFor(ME);
+    expect(Application.find).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(1_005_000);
+    await progressFor(ME);
+    expect(Application.find).toHaveBeenCalledTimes(2);
+  });
+
+  test("is still redacted per viewer", async () => {
+    // A super admin loads first, so the shared snapshot holds everything
+    expect((await progressFor("lead@ucsd.edu", "super_admin")).applicants[0]).toHaveProperty("counts");
+    const regular = await progressFor("outsider@ucsd.edu");
+    expect(regular.applicants[0]).not.toHaveProperty("counts");
+    expect(regular.applicants[0]).not.toHaveProperty("split");
+    expect(Application.find).toHaveBeenCalledTimes(1);
+  });
+
+  test("a saved grade shows on the next load", async () => {
+    Grade.find.mockReturnValue(query([otherGrade]));
+    expect((await progressFor(ME)).applicants[0].myDecision).toBeNull();
+
+    Application.findById.mockReturnValue(query({ _id: APP_A, status: "Case Night - Yes" }));
+    Grade.findOneAndUpdate.mockReturnValue(query({ decision: "Yes" }));
+    expect((await send("PUT", `/${APP_A}`, { decision: "Yes", round: "case_study" })).status).toBe(200);
+
+    Grade.find.mockReturnValue(query([myGrade, otherGrade]));
+    expect((await progressFor(ME)).applicants[0].myDecision).toBe("Yes");
+    expect(Application.find).toHaveBeenCalledTimes(2);
+  });
+
+  test("a failed read isn't kept", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {});
+    Application.find.mockReturnValueOnce(query(new Error("db down")));
+    signInAs(ME);
+    expect((await send("GET", "/progress")).status).toBe(500);
+    expect((await send("GET", "/progress")).status).toBe(200);
+    expect(Application.find).toHaveBeenCalledTimes(2);
   });
 });
