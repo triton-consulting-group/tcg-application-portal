@@ -262,6 +262,40 @@ describe("any kind of record", () => {
     expect(await screen.findByText(/and 1 linked record/)).toBeInTheDocument();
   });
 
+  test("shows what doesn't fit the app's current rules and can restore anyway", async () => {
+    backupsApi.live.mockResolvedValue({ record: null, hash: null });
+    backupsApi.restore
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { error: "❌ rules", code: "schema-mismatch", details: [{ collection: "groups", id: groupId, problems: ["cycle is required by the app but missing"] }] } },
+      })
+      .mockResolvedValueOnce({ activityId: "a4" });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Re-create record" }));
+    await confirmWith("Bring the group back");
+    expect(await screen.findByText(/cycle is required by the app but missing/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore anyway" }));
+    await waitFor(() =>
+      expect(backupsApi.restore).toHaveBeenLastCalledWith(expect.objectContaining({ allowSchemaMismatch: true, allowNewCollections: false }))
+    );
+  });
+
+  test("both confirmations can be needed, one after the other", async () => {
+    backupsApi.live.mockResolvedValue({ record: null, hash: null });
+    backupsApi.restore
+      .mockRejectedValueOnce({ response: { status: 409, data: { error: "❌", code: "collection-missing", collection: "groups" } } })
+      .mockRejectedValueOnce({ response: { status: 409, data: { error: "❌", code: "schema-mismatch", details: [{ collection: "groups", id: groupId, problems: ["x"] }] } } })
+      .mockResolvedValueOnce({ activityId: "a5" });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Re-create record" }));
+    await confirmWith("Bring it back");
+    fireEvent.click(await screen.findByRole("button", { name: "Restore anyway" }));
+    await screen.findByText(/don't fit the app's current data rules/);
+    fireEvent.click(screen.getByRole("button", { name: "Restore anyway" }));
+    await waitFor(() =>
+      expect(backupsApi.restore).toHaveBeenLastCalledWith(expect.objectContaining({ allowNewCollections: true, allowSchemaMismatch: true }))
+    );
+  });
+
   test("asks before re-creating a collection the app no longer has", async () => {
     backupsApi.live.mockResolvedValue({ record: null, hash: null });
     backupsApi.restore

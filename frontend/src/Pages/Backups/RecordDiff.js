@@ -31,7 +31,10 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
   const [items, setItems] = useState({});
   const [chosenLinks, setChosenLinks] = useState([]);
   const [confirming, setConfirming] = useState(null); // { mode, label }
-  const [missingCollection, setMissingCollection] = useState(null);
+  // A server check the admin must confirm before retrying: { kind: "collection-missing", collection }
+  // or { kind: "schema-mismatch", details: [{ collection, id, problems }] }
+  const [prompt, setPrompt] = useState(null);
+  const [confirmed, setConfirmed] = useState({});
   const [reason, setReason] = useState("");
   const [working, setWorking] = useState(false);
 
@@ -89,7 +92,7 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
     });
   const toggleLink = (key) => setChosenLinks((current) => (current.includes(key) ? current.filter((k) => k !== key) : [...current, key]));
 
-  const restore = async (allowNewCollections = false) => {
+  const restore = async (confirmations = confirmed) => {
     setWorking(true);
     setError("");
     try {
@@ -108,20 +111,28 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
         expectedLiveHash: null,
         mode: "record",
       }));
-      await backupsApi.restore({ backupId: backup._id, reason, records: [main, ...linked], allowNewCollections });
+      await backupsApi.restore({
+        backupId: backup._id,
+        reason,
+        records: [main, ...linked],
+        allowNewCollections: Boolean(confirmations.allowNewCollections),
+        ...(confirmations.allowSchemaMismatch ? { allowSchemaMismatch: true } : {}),
+      });
       setNotice(
         `Restored (${confirming.label}${linked.length ? ` and ${linked.length} linked record${linked.length === 1 ? "" : "s"}` : ""}). You can undo this from the Activity tab.`
       );
       setConfirming(null);
-      setMissingCollection(null);
+      setPrompt(null);
+      setConfirmed({});
       setReason("");
       setFields([]);
       setItems({});
       await load();
     } catch (err) {
       const data = err?.response?.data;
-      if (data?.code === "collection-missing") {
-        setMissingCollection(data.collection);
+      if (data?.code === "collection-missing" || data?.code === "schema-mismatch") {
+        setConfirmed(confirmations);
+        setPrompt({ kind: data.code, collection: data.collection, details: data.details || [] });
       } else {
         setError(errorText(err, "The restore failed."));
         if (err?.response?.status === 409) await load();
@@ -276,17 +287,50 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
             {selectedLinks.length > 0 &&
               ` Also re-create ${selectedLinks.length} linked record${selectedLinks.length === 1 ? "" : "s"}; all of them are restored together or not at all.`}
           </p>
-          {missingCollection ? (
+          {prompt ? (
             <div>
-              <p>
-                The app no longer stores "{missingCollection}" records. Restoring anyway re-creates that collection. Only do this if
-                you're sure the app should have them again.
-              </p>
+              {prompt.kind === "collection-missing" ? (
+                <p>
+                  The app no longer stores "{prompt.collection}" records. Restoring anyway re-creates that collection. Only do this
+                  if you're sure the app should have them again.
+                </p>
+              ) : (
+                <div>
+                  <p>
+                    This would leave records that don't fit the app's current data rules (for example a field that became required
+                    after this backup was made). The app may reject them or refuse to start until they're fixed:
+                  </p>
+                  <ul>
+                    {prompt.details.map((d) => (
+                      <li key={`${d.collection}:${d.id}`}>
+                        {collectionLabel(d.collection)} {d.id}: {d.problems.join("; ")}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>Restoring only the fields you need usually avoids this.</p>
+                </div>
+              )}
               <div style={styles.row}>
-                <button style={btn("danger", { disabled: working })} disabled={working} onClick={() => restore(true)}>
+                <button
+                  style={btn("danger", { disabled: working })}
+                  disabled={working}
+                  onClick={() =>
+                    restore({
+                      ...confirmed,
+                      [prompt.kind === "collection-missing" ? "allowNewCollections" : "allowSchemaMismatch"]: true,
+                    })
+                  }
+                >
                   Restore anyway
                 </button>
-                <button style={btn("secondary")} disabled={working} onClick={() => setMissingCollection(null)}>
+                <button
+                  style={btn("secondary")}
+                  disabled={working}
+                  onClick={() => {
+                    setPrompt(null);
+                    setConfirmed({});
+                  }}
+                >
                   Go back
                 </button>
               </div>
@@ -306,7 +350,7 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
                 <button
                   style={btn("danger", { disabled: working || reason.trim().length < 3 })}
                   disabled={working || reason.trim().length < 3}
-                  onClick={() => restore(false)}
+                  onClick={() => restore({})}
                 >
                   {working ? "Restoring..." : "Confirm restore"}
                 </button>
