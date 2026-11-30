@@ -20,6 +20,10 @@ const submitted = new Counter("submissions_ok");
 const submitSuccess = new Rate("submit_success");
 const rateLimited = new Counter("rate_limited_429");
 
+// The form's Case Night checkboxes (backend/config/caseNightConfig.js). Applicants tick any mix of them.
+const SLOT_CHOICES = [["A"], ["B"], ["C"], ["A", "B"], ["A", "C"], ["B", "C"], ["A", "B", "C"]];
+const YEARS = ["1st", "2nd", "3rd", "4th", "5th+"]; // every option in the form's year dropdown
+
 const WORDS = "strategy client growth market analysis team leadership consulting impact data problem solving".split(" ");
 const text = (n) => Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]).join(" ");
 
@@ -73,19 +77,20 @@ export default function () {
   track(http.get(`${BASE}/applications/email/${email}`,
     params("lookup-own-application", "read", { responseCallback: http.expectedStatuses(200, 404) })));
 
-  // Submit (multipart, 3 files) the way ApplicationPage does
+  // Submit (multipart, 3 files) the way ApplicationPage does: it appends every form value to FormData,
+  // so the ticked slots arrive as one comma-separated string ("A,B"), not JSON
   const res = track(http.post(`${BASE}/applications`, {
     email: u.email,
     fullName: `Load Test Applicant ${idx}`,
     phoneNumber: `(858) 555-${String(idx).padStart(4, "0")}`,
-    studentYear: ["1st", "2nd", "3rd", "4th"][idx % 4],
+    studentYear: YEARS[idx % YEARS.length],
     major: "Economics",
     appliedBefore: idx % 3 === 0 ? "Yes" : "No",
     candidateType: idx % 2 ? "Tech" : "Non-Tech",
     reason: text(150),
     zombieAnswer: text(15),
     additionalInfo: text(100),
-    caseNightPreferences: JSON.stringify(["A", "B"]),
+    caseNightPreferences: SLOT_CHOICES[idx % SLOT_CHOICES.length].join(","),
     resume: http.file(resume, "resume.pdf", "application/pdf"),
     transcript: http.file(transcript, "transcript.pdf", "application/pdf"),
     image: http.file(image, "image.jpg", "image/jpeg"),
