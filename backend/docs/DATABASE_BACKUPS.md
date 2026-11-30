@@ -195,7 +195,7 @@ To take a backup from the command line (for example before a risky script), run 
     ```
     Each run uses fresh databases and drops them.
   - Real encryption is tested in a child Node process, because Jest can't load the ESM-only `age-encryption` package. The age CLI interop test runs only if `age` is installed.
-- **Node:** needs Node 18 or newer (global `fetch`, `AbortSignal.timeout`).
+- **Node:** the backend runs on Node 22 (`engines` in `backend/package.json`, which Railway uses to pick the version). The encryption library needs Node 18 or newer; on Node 16 every backup fails.
 
 ## Troubleshooting
 
