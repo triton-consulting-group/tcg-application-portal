@@ -289,6 +289,12 @@ describe("GET /progress", () => {
     expect(text).not.toContain("third@ucsd.edu");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
+
+  test("says when the data was read", async () => {
+    signInAs(ME);
+    const { body } = await load();
+    expect(Number.isNaN(Date.parse(body.generatedAt))).toBe(false);
+  });
 });
 
 describe("GET /progress shared snapshot", () => {

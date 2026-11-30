@@ -11,9 +11,12 @@ jest.mock("axios", () => {
 });
 jest.mock("../../config/adminAuth", () => ({ getAdminAuthHeaders: async () => ({ Authorization: "Bearer t" }) }));
 
+const GENERATED_AT = "2026-11-28T03:42:15.000Z";
+
 const progress = (overrides = {}) => ({
   requiredGrades: 2,
   canSeeAll: false,
+  generatedAt: GENERATED_AT,
   rounds: {
     case_study: { total: 3, graded: 2, ungraded: 1, split: 1 },
     final_interview: { total: 1, graded: 0, ungraded: 1, split: 0 }
@@ -108,6 +111,25 @@ test("orders splits (super admins), then needs one more, then not started, then 
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
   await screen.findByText("Ann");
   expect(visibleNames()).toEqual(["Cal", "Fay", "Ben", "Eve", "Ann", "Dee"]);
+});
+
+test("searches by name within the round and filter", async () => {
+  render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ada");
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search by name" }), { target: { value: "  bO " } });
+  expect(visibleNames()).toEqual(["Bo"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Ungraded" }));
+  expect(visibleNames()).toEqual([]);
+  expect(screen.getByText("No applicants match this filter.")).toBeInTheDocument();
+});
+
+test("shows when the data was last read", async () => {
+  render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ada");
+
+  expect(screen.getByText(new RegExp(`Last updated ${new Date(GENERATED_AT).toLocaleTimeString()}`))).toBeInTheDocument();
 });
 
 test("shows the breakdown only where the server sent it", async () => {

@@ -42,7 +42,7 @@ const loadSnapshot = async () => {
     if (!gradesByKey.has(key)) gradesByKey.set(key, []);
     gradesByKey.get(key).push(g);
   });
-  return { applications, gradesByKey };
+  return { generatedAt: new Date().toISOString(), applications, gradesByKey };
 };
 
 const getSnapshot = () => {
@@ -67,7 +67,7 @@ router.get("/progress", async (req, res) => {
     const viewerEmail = reviewerEmail(req);
     const canSeeAll = req.admin.role === "super_admin";
 
-    const { applications, gradesByKey } = await getSnapshot();
+    const { generatedAt, applications, gradesByKey } = await getSnapshot();
 
     const applicants = applications.map((app) => {
       const round = roundForStatus(app.status);
@@ -94,7 +94,7 @@ router.get("/progress", async (req, res) => {
       })
     );
 
-    res.json({ requiredGrades: REQUIRED_GRADES, canSeeAll, rounds, applicants });
+    res.json({ requiredGrades: REQUIRED_GRADES, canSeeAll, generatedAt, rounds, applicants });
   } catch (error) {
     console.error("Error loading grading progress:", error);
     res.status(500).json({ error: "❌ Failed to load grading progress." });

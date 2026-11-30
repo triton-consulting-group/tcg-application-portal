@@ -52,6 +52,7 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
   const [error, setError] = useState(null);
   const [round, setRound] = useState("case_study");
   const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -90,8 +91,10 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
   }
 
   const totals = data.rounds[round];
+  const query = search.trim().toLowerCase();
   const rows = data.applicants
     .filter((a) => a.round === round && matchesFilter(a, filter))
+    .filter((a) => !query || (a.fullName || "").toLowerCase().includes(query))
     .sort((a, b) => attentionRank(a, data.canSeeAll) - attentionRank(b, data.canSeeAll));
 
   return (
@@ -110,6 +113,7 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
         {data.canSeeAll && <span style={{ color: "#b7791f" }}><strong>{totals.split}</strong> split</span>}
         <span style={{ color: "#666", fontSize: "13px" }}>
           Graded = at least {data.requiredGrades} grades. Updates every {POLL_MS / 1000}s.
+          {" "}Last updated {new Date(data.generatedAt).toLocaleTimeString()}.
         </span>
       </div>
       {!data.canSeeAll && (
@@ -119,7 +123,15 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
       )}
       {error && <p style={{ color: "#c21807", margin: "0 0 12px 0" }}>{error} Showing the last loaded data.</p>}
 
-      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
+      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "12px" }}>
+        <input
+          type="search"
+          aria-label="Search by name"
+          placeholder="Search by name"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ padding: "6px 10px", borderRadius: "4px", border: "1px solid #ccc", minWidth: "200px" }}
+        />
         {filtersFor(data.canSeeAll).map(([key, label]) => (
           <button
             key={key}
