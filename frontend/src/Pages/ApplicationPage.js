@@ -37,6 +37,7 @@ const ApplicationPage = () => {
 
   const [checkingExisting, setCheckingExisting] = useState(false);
   const [existingApplication, setExistingApplication] = useState(null);
+  const [lookupError, setLookupError] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
@@ -167,6 +168,7 @@ const ApplicationPage = () => {
 
   const checkExistingApplication = async (email) => {
     setCheckingExisting(true);
+    setLookupError(null);
     try {
       const emailToUse = email || emailParam;
       const headers = {};
@@ -176,8 +178,15 @@ const ApplicationPage = () => {
       const response = await axios.get(`${API_BASE_URL}/api/applications/email/${emailToUse}`, { headers });
       setExistingApplication(response.data);
     } catch (error) {
-      // No existing application found, which is fine
       setExistingApplication(null);
+      // 404 means no application yet, which is fine. Anything else means we
+      // couldn't check, so don't show a blank form to someone who already applied.
+      if (error.response?.status !== 404) {
+        console.error("Error checking for existing application:", error);
+        setLookupError(error.response?.status === 401
+          ? "We couldn't verify your sign-in. Check that your device's date and time are correct, then reload the page."
+          : "We couldn't check whether you've already applied. Please reload the page to try again.");
+      }
     } finally {
       setCheckingExisting(false);
     }
@@ -335,6 +344,37 @@ const ApplicationPage = () => {
             100% { transform: rotate(360deg); }
           }
         `}</style>
+      </div>
+    );
+  }
+
+  if (lookupError) {
+    return (
+      <div style={{ backgroundColor: "#e2e8f0", minHeight: "100vh", padding: "24px" }}>
+        <div style={{
+          maxWidth: "700px",
+          margin: "40px auto 0 auto",
+          padding: "24px",
+          borderRadius: "8px",
+          boxShadow: "0 10px 25px rgba(0, 0, 0, 0.1)",
+          backgroundColor: "white",
+          textAlign: "center"
+        }}>
+          <p role="alert" style={{ color: "#c53030", margin: "0 0 16px 0" }}>{lookupError}</p>
+          <button
+            onClick={() => window.location.reload()}
+            style={{
+              backgroundColor: "#3182ce",
+              color: "white",
+              padding: "10px 20px",
+              border: "none",
+              borderRadius: "6px",
+              cursor: "pointer"
+            }}
+          >
+            Reload
+          </button>
+        </div>
       </div>
     );
   }
