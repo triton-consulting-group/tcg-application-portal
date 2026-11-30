@@ -32,6 +32,7 @@ server: checks the record matches the backup's fingerprint list, then writes it
 - **Fingerprints.** Each backup stores a sha256 hash of every record of every collection, unencrypted, in `tcg_backups.db_backup_manifests` (one small document per record, deleted with the backup). The browser sends back the exact record text, and the server accepts it only if the hash matches. This proves the record came from that backup, even though the server can't decrypt it.
 - **Linked records together.** Restoring several records at once (for example a deleted case group assignment and the deleted applicant it points to) happens in one database transaction: all of them are restored, or none are. Undo works the same way.
 - **No silent overwrites.** A restore only goes through if the live record is still exactly what the admin previewed. Otherwise you get "changed since you previewed it".
+- **Checked against today's rules.** Before writing, each restored record is checked against the app's current model for its collection, if it has one: required fields and other validation rules. A restore that would leave a record the current app rejects (for example an application from before cycles existed, which has no `cycle`) needs explicit confirmation, because the app may reject it or refuse to start. Problems the live record already had don't count.
 - **Undo.** Every restore saves the version it replaced, **encrypted with the public key**. Undo decrypts it in the browser and the server checks its hash. Undo is refused if the record changed again after the restore.
 
 Code:
@@ -125,7 +126,7 @@ Open **Backups → Schedule** as a super admin:
    - **Restore selected:** tick individual fields, including nested ones like `permissions.canGrade`. Ticking a nested document covers everything inside it. For any list whose entries have their own id (comments, status history, and lists added later), tick individual entries that are **missing** (put back where they were) or **changed** (reverted). Everything else stays as it is now.
    - **Restore whole record:** replace the live record with the backup version.
    - **Re-create record:** shown when the record was deleted.
-3. **Linked records:** if the record points to other records that are missing from the live database (for example an assignment's applicant), or other missing records point to it, they're listed under "Linked records". Records it points to start ticked. Everything ticked is restored together, or nothing is.
+3. **Linked records:** if the record points to other records that are missing from the live database, they're listed under "Linked records", following the chain (an evaluation → its group → the group's room). Missing records that point to this one are listed too. Records it points to start ticked. Everything ticked is restored together, or nothing is.
 4. Give a reason (it's kept in the activity log) and confirm.
 5. Changed your mind? Use **Activity → Undo**. It undoes everything that restore did, together.
 
@@ -135,6 +136,7 @@ Open **Backups → Schedule** as a super admin:
 - **Restoring a kind of record the app no longer stores** (a retired collection): you're asked to confirm first, because it re-creates that collection.
 - **Several records at once on a database without transactions:** Atlas supports them; a standalone local MongoDB doesn't, so restore those records one at a time there.
 - **A whole-record restore that would remove fields added since the backup** (for example after a schema change): the confirmation lists those fields. Usually restore just the fields you need instead.
+- **A restore that breaks the app's current data rules** (for example a required field missing): the page lists each problem and asks before restoring anyway. Restoring only the fields you need usually avoids it.
 
 ## Full database restore (disaster recovery)
 
@@ -161,6 +163,7 @@ Notes:
 - The restore refuses to write into a database that isn't empty. Choose a name with `--target-db <name>`, or pass `--drop` to replace the collections being restored.
 - **Check the scratch copy first**, by comparing counts in Atlas or Compass, before deciding what to copy back.
 - To replace production entirely, use `--target-db <app-db> --drop`. This **overwrites live data**, so only do it deliberately, ideally with the app paused.
+- **Backups made before a data migration** (for example before cycles were added) restore the data as it was then. The server refuses to start on such a database until you run the migration scripts again, as it tells you on startup. Do that before pointing the app at the restored database.
 - Afterwards, delete the scratch database and `backup.age`, and lock the key away again.
 
 You can also decrypt with the `age` tool directly: `age -d -i tcg-db-backup.key backup.age | gunzip` prints the backup as JSON.
@@ -180,7 +183,8 @@ To take a backup from the command line (for example before a risky script), run 
 - **Backup format (`ejson-gzip+age`):** `{ version: 1, meta: { createdAt, sourceDb, counts, indexes }, collections: { name: [canonical Extended JSON string per record] } }`, gzipped, then age-encrypted.
 - **Record ids:** records are identified by a key: the hex string for ObjectIds, or the canonical Extended JSON of any other `_id` (for example `"global"` with quotes, or `{"$numberInt":"7"}`).
 - **New collections and fields need no backup changes.** Every collection is backed up, fingerprinted and restorable. Any field can be restored, at any depth inside nested documents (but not inside lists, where positions shift). Any list whose entries have an `_id` can be restored entry by entry. Linked records are found by following ObjectId values in both directions. A friendlier name for a new collection can be added to `COLLECTION_LABELS` in `frontend/src/utils/backupRecords.js`.
-- **Restores write directly to MongoDB**, not through Mongoose models, so model hooks, validation and automatic timestamps don't run. Anything that must happen on every change (for example an audit trail entry) needs to account for restores too.
+- **Restores write directly to MongoDB**, not through Mongoose models, so model hooks and automatic timestamps don't run. Records are checked against the current model's validation rules first (see "Checked against today's rules"), but anything that must happen on every change (for example an audit trail entry) needs to account for restores too.
+- **Starting:** `server.js` calls `startBackupSchedulerOnConnect()`, which starts the scheduler once the default Mongoose connection is open. It doesn't depend on how or where `connectDB()` is called.
 - **Tests:**
   - Run them with `npm test` in `backend/` and `frontend/`.
   - Backend tests that need a real MongoDB run only when `BACKUP_TEST_MONGO_URI` is set. Use a throwaway single-node replica set, so multi-record transactions are tested too:
