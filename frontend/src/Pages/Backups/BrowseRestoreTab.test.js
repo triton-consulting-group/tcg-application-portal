@@ -296,6 +296,25 @@ describe("any kind of record", () => {
     );
   });
 
+  test("follows a chain of deleted records: evaluation -> group -> room", async () => {
+    const evalId = "c".repeat(24);
+    const evaluation = { _id: oid(evalId), groupId: oid(groupId), evaluator: "e@ucsd.edu", result: "Pass" };
+    const chain = { ...linkedPayload, collections: { ...linkedPayload.collections, evaluations: [JSON.stringify(evaluation)] } };
+    backupsApi.live.mockResolvedValue({ record: null, hash: null }); // all three deleted
+    backupsApi.restore.mockResolvedValue({ activityId: "a6" });
+    render(<BrowseRestoreTab backup={backup} unlocked={{ backup, identity: KEY, payload: chain }} onUnlocked={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Record type"), { target: { value: "evaluations" } });
+    fireEvent.click(screen.getByRole("button", { name: /evaluator: e@ucsd.edu/ }));
+    const linkedBox = await screen.findByRole("group", { name: "Linked records" });
+    expect(within(linkedBox).getByRole("checkbox", { name: /groups: number: 3/ })).toBeChecked();
+    expect(within(linkedBox).getByRole("checkbox", { name: /rooms: Center 101/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Re-create record" }));
+    await confirmWith("Whole case night group deleted");
+    await waitFor(() =>
+      expect(backupsApi.restore.mock.calls[0][0].records.map((r) => r.collection)).toEqual(["evaluations", "groups", "rooms"])
+    );
+  });
+
   test("asks before re-creating a collection the app no longer has", async () => {
     backupsApi.live.mockResolvedValue({ record: null, hash: null });
     backupsApi.restore

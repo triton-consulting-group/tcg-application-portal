@@ -16,6 +16,8 @@ import {
 import { styles, btn, formatDateTime } from "./backupStyles";
 
 const linkKey = (link) => `${link.collection}\u0000${link.record.id}`;
+const MAX_LINK_DEPTH = 4;
+const MAX_MISSING_LINKS = 50;
 const isWithin = (path, ancestor) => path === ancestor || path.startsWith(`${ancestor}.`);
 
 const Value = ({ value }) => (
@@ -24,7 +26,8 @@ const Value = ({ value }) => (
 
 const RecordDiff = ({ backup, payload, collection, record }) => {
   const [live, setLive] = useState(null); // { record, hash, json }
-  const [linkStatus, setLinkStatus] = useState(null); // { [linkKey]: true if missing live }
+  // Linked records missing from the live database: { outgoing, incoming }
+  const [missingLinks, setMissingLinks] = useState({ outgoing: [], incoming: [] });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [fields, setFields] = useState([]);
@@ -41,21 +44,32 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
   const links = useMemo(() => (payload ? findLinks(payload, collection, record) : { outgoing: [], incoming: [] }), [payload, collection, record]);
 
   const load = useCallback(async () => {
+    const isMissing = async (link) => (await backupsApi.live(link.collection, link.record.id)).record === null;
     try {
       const data = await backupsApi.live(collection, record.id);
       setLive({ ...data, json: data.record ? JSON.parse(data.record) : null });
-      const all = [...links.outgoing, ...links.incoming];
-      const states = await Promise.all(
-        all.map(async (link) => [linkKey(link), (await backupsApi.live(link.collection, link.record.id)).record === null])
+      // Follow what this record points to, and what those missing records point to in turn (an
+      // evaluation -> its group -> the group's room), so a chain of deleted records comes back whole
+      const seen = new Set([`${collection}\u0000${record.id}`]);
+      const outgoing = [];
+      let frontier = links.outgoing.filter((link) => !seen.has(linkKey(link)) && seen.add(linkKey(link)));
+      for (let depth = 0; depth < MAX_LINK_DEPTH && frontier.length && outgoing.length < MAX_MISSING_LINKS; depth++) {
+        const missing = (await Promise.all(frontier.map(async (link) => ((await isMissing(link)) ? link : null)))).filter(Boolean);
+        outgoing.push(...missing.slice(0, MAX_MISSING_LINKS - outgoing.length));
+        frontier = missing
+          .flatMap((link) => findLinks(payload, link.collection, link.record).outgoing)
+          .filter((link) => !seen.has(linkKey(link)) && seen.add(linkKey(link)));
+      }
+      const incoming = (await Promise.all(links.incoming.map(async (link) => ((await isMissing(link)) ? link : null)))).filter(
+        (link) => link && !seen.has(linkKey(link))
       );
-      const status = Object.fromEntries(states);
-      setLinkStatus(status);
+      setMissingLinks({ outgoing, incoming });
       // Records this one points to are needed for it to make sense, so they start ticked
-      setChosenLinks(links.outgoing.filter((link) => status[linkKey(link)]).map(linkKey));
+      setChosenLinks(outgoing.map(linkKey));
     } catch (err) {
       setError(errorText(err, "Couldn't load the live record."));
     }
-  }, [collection, record.id, links]);
+  }, [collection, record.id, links, payload]);
 
   useEffect(() => {
     load();
@@ -63,11 +77,6 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
 
   const diff = useMemo(() => (live ? diffFields(record.json, live.json) : []), [live, record.json]);
   const itemChanges = useMemo(() => (live?.json ? listItemChanges(record.json, live.json) : {}), [live, record.json]);
-  const missingLinks = useMemo(() => {
-    if (!linkStatus) return { outgoing: [], incoming: [] };
-    const missing = (list) => list.filter((link) => linkStatus[linkKey(link)]);
-    return { outgoing: missing(links.outgoing), incoming: missing(links.incoming) };
-  }, [links, linkStatus]);
 
   const deleted = live && !live.json;
   const chosenItems = Object.fromEntries(Object.entries(items).filter(([, ids]) => ids.length));
@@ -245,7 +254,7 @@ const RecordDiff = ({ backup, payload, collection, record }) => {
       {(missingLinks.outgoing.length > 0 || missingLinks.incoming.length > 0) && (
         <fieldset style={{ border: "1px solid #dee2e6", borderRadius: "6px", marginTop: "12px" }} aria-label="Linked records">
           <legend>Linked records missing from the live database (restored together with this one)</legend>
-          {linkList("This record points to:", missingLinks.outgoing)}
+          {linkList("This record points to (directly or through each other):", missingLinks.outgoing)}
           {linkList("These point to this record:", missingLinks.incoming)}
         </fieldset>
       )}
