@@ -233,9 +233,7 @@ maxGroupsPerSlot: 75  // Adjust based on capacity
 ```
 
 #### Changing the Date
-Update the date in multiple locations:
-1. `backend/config/caseNightConfig.js` - `date: "September 10th, 2025"`
-2. `frontend/src/Pages/ApplicationComponents/ApplicationForm.js` - `const caseNightDate = "September 10th, 2025"`
+Update `date` in `backend/config/caseNightConfig.js`.
 
 ### Data Management
 

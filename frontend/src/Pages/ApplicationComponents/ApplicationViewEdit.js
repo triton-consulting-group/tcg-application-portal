@@ -366,22 +366,6 @@ const ApplicationViewEdit = () => {
             ❌ {error}
           </div>
           
-          {/* Debug info */}
-          <div style={{
-            backgroundColor: "#f7fafc",
-            padding: "16px",
-            borderRadius: "6px",
-            fontSize: "14px",
-            border: "1px solid #e2e8f0"
-          }}>
-            <p style={{ fontWeight: "bold", margin: "0 0 8px 0" }}>Debug Info:</p>
-            <p style={{ margin: "0" }}>URL ID: {id || 'none'}</p>
-            <p style={{ margin: "0" }}>Email param: {email || 'none'}</p>
-            <p style={{ margin: "0" }}>Current user: {currentUser?.email || 'not logged in'}</p>
-            <p style={{ margin: "0" }}>Auth loading: {authLoading.toString()}</p>
-            <p style={{ margin: "0" }}>API Base URL: {API_BASE_URL}</p>
-          </div>
-          
           <button
             onClick={() => navigate("/application")}
             style={{
@@ -430,26 +414,6 @@ const ApplicationViewEdit = () => {
           textAlign: "center"
         }}>
           <p style={{ fontSize: "18px", margin: "0" }}>No application found</p>
-          
-          {/* Debug info */}
-          <div style={{
-            backgroundColor: "#f7fafc",
-            padding: "16px",
-            borderRadius: "6px",
-            fontSize: "14px",
-            border: "1px solid #e2e8f0",
-            textAlign: "left"
-          }}>
-            <p style={{ fontWeight: "bold", margin: "0 0 8px 0" }}>Debug Info:</p>
-            <p style={{ margin: "0" }}>Loading: {loading.toString()}</p>
-            <p style={{ margin: "0" }}>Auth Loading: {authLoading.toString()}</p>
-            <p style={{ margin: "0" }}>Error: {error || 'none'}</p>
-            <p style={{ margin: "0" }}>Application: {application ? 'exists' : 'null'}</p>
-            <p style={{ margin: "0" }}>URL ID: {id || 'none'}</p>
-            <p style={{ margin: "0" }}>Email param: {email || 'none'}</p>
-            <p style={{ margin: "0" }}>Current user: {currentUser?.email || 'not logged in'}</p>
-            <p style={{ margin: "0" }}>API Base URL: {API_BASE_URL}</p>
-          </div>
           
           <button
             onClick={() => navigate("/application")}
