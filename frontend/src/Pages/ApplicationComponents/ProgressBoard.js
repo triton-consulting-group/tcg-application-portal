@@ -26,6 +26,19 @@ const matchesFilter = (applicant, filter) => {
   return true;
 };
 
+// Rows that need someone's attention come first: splits (super admins only), then applicants
+// waiting on one more grade, then ones nobody has graded, then finished ones. The server's
+// alphabetical order is kept within each group.
+const attentionRank = (applicant, canSeeAll) => {
+  if (canSeeAll && applicant.split) return 0;
+  if (applicant.ungraded && applicant.gradeCount > 0) return 1;
+  if (applicant.ungraded) return 2;
+  return 3;
+};
+
+const ungradedLabel = (applicant, required) =>
+  applicant.gradeCount === 0 ? "Not started" : `Needs ${required - applicant.gradeCount} more`;
+
 const badge = (text, color) => (
   <span style={{ backgroundColor: color, color: "white", padding: "2px 8px", borderRadius: "4px", fontSize: "12px", marginRight: "6px" }}>
     {text}
@@ -77,7 +90,9 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
   }
 
   const totals = data.rounds[round];
-  const rows = data.applicants.filter((a) => a.round === round && matchesFilter(a, filter));
+  const rows = data.applicants
+    .filter((a) => a.round === round && matchesFilter(a, filter))
+    .sort((a, b) => attentionRank(a, data.canSeeAll) - attentionRank(b, data.canSeeAll));
 
   return (
     <div style={{ padding: "16px 0" }}>
@@ -148,7 +163,7 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
                   : <span style={{ color: "#999" }}>Hidden until you grade</span>}
               </td>
               <td>
-                {a.ungraded && badge("Ungraded", "#c21807")}
+                {a.ungraded && badge(ungradedLabel(a, data.requiredGrades), "#c21807")}
                 {data.canSeeAll && a.split && badge("Split", "#b7791f")}
               </td>
             </tr>

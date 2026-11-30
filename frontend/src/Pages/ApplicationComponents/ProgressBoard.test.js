@@ -54,16 +54,19 @@ test("loads progress with the admin's token and shows the Case Study round first
 
   expect(await screen.findByText("Ada")).toBeInTheDocument();
   expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("/api/grades/progress"), { headers: { Authorization: "Bearer t" } });
-  expect(visibleNames()).toEqual(["Ada", "Bo", "Cy"]);
+  expect(visibleNames()).toEqual(["Cy", "Ada", "Bo"]);
   expect(screen.getByText("2/3")).toBeInTheDocument();
 });
 
-test("flags ungraded applicants", async () => {
+test("labels how far each ungraded applicant is", async () => {
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
   await screen.findByText("Ada");
 
-  expect(within(rowFor("Ada")).queryByText("Ungraded")).toBeNull();
-  expect(within(rowFor("Cy")).getByText("Ungraded")).toBeInTheDocument();
+  expect(within(rowFor("Cy")).getByText("Needs 1 more")).toBeInTheDocument();
+  expect(within(rowFor("Ada")).queryByText(/Needs|Not started/)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Final Interview (1)" }));
+  expect(within(rowFor("Di")).getByText("Not started")).toBeInTheDocument();
 });
 
 const splitTotal = () => screen.queryByText((_, el) => el.tagName === "SPAN" && /^\d+ split$/.test(el.textContent));
@@ -87,6 +90,26 @@ test("super admins see split badges and the split total", async () => {
   expect(splitTotal()).toHaveTextContent("1 split");
 });
 
+test("orders splits (super admins), then needs one more, then not started, then done", async () => {
+  const row = (fullName, gradeCount, split = false) => ({
+    applicationId: fullName, fullName, candidateType: "Tech", round: "case_study",
+    gradeCount, ungraded: gradeCount < 2, myDecision: null, ...(split ? { split: true, counts: { Yes: 1, No: 1, Maybe: 0 } } : {})
+  });
+  // Already alphabetical, as the server sends them
+  const applicants = [row("Ann", 2), row("Ben", 0), row("Cal", 1), row("Dee", 2, true), row("Eve", 0), row("Fay", 1)];
+
+  axios.get.mockResolvedValue({ data: progress({ canSeeAll: true, applicants }) });
+  const { unmount } = render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ann");
+  expect(visibleNames()).toEqual(["Dee", "Cal", "Fay", "Ben", "Eve", "Ann"]);
+  unmount();
+
+  axios.get.mockResolvedValue({ data: progress({ canSeeAll: false, applicants }) });
+  render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ann");
+  expect(visibleNames()).toEqual(["Cal", "Fay", "Ben", "Eve", "Ann", "Dee"]);
+});
+
 test("shows the breakdown only where the server sent it", async () => {
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
   await screen.findByText("Ada");
@@ -106,8 +129,8 @@ test("super admins don't get the blind-grading note", async () => {
 
 test.each([
   ["Ungraded", ["Cy"]],
-  ["Not graded by me", ["Bo", "Cy"]],
-  ["All", ["Ada", "Bo", "Cy"]]
+  ["Not graded by me", ["Cy", "Bo"]],
+  ["All", ["Cy", "Ada", "Bo"]]
 ])("the %s filter", async (label, names) => {
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
   await screen.findByText("Ada");
