@@ -87,7 +87,7 @@ age-keygen -o tcg-db-backup.key
 | `BACKUP_DB_NAME` | *(optional)* defaults to `tcg_backups` |
 | `BACKUP_SCHEDULER_DISABLED` | *(optional)* `true` stops this server instance from running backups |
 
-No extra database user is needed; backups use the backend's existing connection. The backend's database user must be able to read and write `tcg_backups`.
+No extra database user is needed; backups use the backend's existing connection. The backend's database user must be able to read and write `tcg_backups`. To check, run `MONGO_URI="<production connection string>" node scripts/checkBackupAccess.js` in `backend/`. It's read-only and prints whether that user can write `tcg_backups`, and what to change in Atlas if not.
 
 ### 3. Make sure the backend doesn't sleep
 
