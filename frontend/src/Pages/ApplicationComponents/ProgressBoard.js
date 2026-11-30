@@ -10,10 +10,12 @@ export const roundForStatus = (status) => ROUND_BY_STATUS[status] || null;
 
 export const POLL_MS = 20000;
 
-const FILTERS = [
+// Only super admins resolve splits, so only they get the Split filter, total and badge.
+// A regular admin's split count would only cover the few applicants they graded, which misleads.
+const filtersFor = (canSeeAll) => [
   ["all", "All"],
   ["ungraded", "Ungraded"],
-  ["split", "Split"],
+  ...(canSeeAll ? [["split", "Split"]] : []),
   ["mine", "Not graded by me"]
 ];
 
@@ -90,20 +92,20 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
       <div style={{ display: "flex", gap: "24px", flexWrap: "wrap", margin: "16px 0" }}>
         <span><strong>{totals.graded}/{totals.total}</strong> fully graded</span>
         <span style={{ color: "#c21807" }}><strong>{totals.ungraded}</strong> ungraded</span>
-        <span style={{ color: "#b7791f" }}><strong>{totals.split}</strong> split</span>
+        {data.canSeeAll && <span style={{ color: "#b7791f" }}><strong>{totals.split}</strong> split</span>}
         <span style={{ color: "#666", fontSize: "13px" }}>
           Graded = at least {data.requiredGrades} grades. Updates every {POLL_MS / 1000}s.
         </span>
       </div>
       {!data.canSeeAll && (
         <p style={{ color: "#666", fontSize: "13px", margin: "0 0 12px 0" }}>
-          Other reviewers' grades and split flags appear only after you grade an applicant.
+          Other reviewers' grades appear only after you grade an applicant.
         </p>
       )}
       {error && <p style={{ color: "#c21807", margin: "0 0 12px 0" }}>{error} Showing the last loaded data.</p>}
 
       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
-        {FILTERS.map(([key, label]) => (
+        {filtersFor(data.canSeeAll).map(([key, label]) => (
           <button
             key={key}
             aria-pressed={filter === key}
@@ -147,7 +149,7 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
               </td>
               <td>
                 {a.ungraded && badge("Ungraded", "#c21807")}
-                {a.split && badge("Split", "#b7791f")}
+                {data.canSeeAll && a.split && badge("Split", "#b7791f")}
               </td>
             </tr>
           ))}

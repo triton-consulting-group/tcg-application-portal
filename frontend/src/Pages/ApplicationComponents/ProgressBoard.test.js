@@ -58,14 +58,33 @@ test("loads progress with the admin's token and shows the Case Study round first
   expect(screen.getByText("2/3")).toBeInTheDocument();
 });
 
-test("flags ungraded and split applicants", async () => {
+test("flags ungraded applicants", async () => {
+  render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ada");
+
+  expect(within(rowFor("Ada")).queryByText("Ungraded")).toBeNull();
+  expect(within(rowFor("Cy")).getByText("Ungraded")).toBeInTheDocument();
+});
+
+const splitTotal = () => screen.queryByText((_, el) => el.tagName === "SPAN" && /^\d+ split$/.test(el.textContent));
+
+test("regular admins get no split badge, total or filter, even where they graded", async () => {
+  render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ada");
+
+  expect(within(rowFor("Ada")).queryByText("Split")).toBeNull();
+  expect(splitTotal()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
+});
+
+test("super admins see split badges and the split total", async () => {
+  axios.get.mockResolvedValue({ data: progress({ canSeeAll: true }) });
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
   await screen.findByText("Ada");
 
   expect(within(rowFor("Ada")).getByText("Split")).toBeInTheDocument();
-  expect(within(rowFor("Ada")).queryByText("Ungraded")).toBeNull();
-  expect(within(rowFor("Cy")).getByText("Ungraded")).toBeInTheDocument();
   expect(within(rowFor("Bo")).queryByText("Split")).toBeNull();
+  expect(splitTotal()).toHaveTextContent("1 split");
 });
 
 test("shows the breakdown only where the server sent it", async () => {
@@ -87,7 +106,6 @@ test("super admins don't get the blind-grading note", async () => {
 
 test.each([
   ["Ungraded", ["Cy"]],
-  ["Split", ["Ada"]],
   ["Not graded by me", ["Bo", "Cy"]],
   ["All", ["Ada", "Bo", "Cy"]]
 ])("the %s filter", async (label, names) => {
@@ -96,6 +114,15 @@ test.each([
 
   fireEvent.click(screen.getByRole("button", { name: label }));
   expect(visibleNames()).toEqual(names);
+});
+
+test("the Split filter, for super admins", async () => {
+  axios.get.mockResolvedValue({ data: progress({ canSeeAll: true }) });
+  render(<ProgressBoard onOpenApplicant={jest.fn()} />);
+  await screen.findByText("Ada");
+
+  fireEvent.click(screen.getByRole("button", { name: "Split" }));
+  expect(visibleNames()).toEqual(["Ada"]);
 });
 
 test("switches to the Final Interview round", async () => {
