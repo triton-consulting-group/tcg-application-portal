@@ -120,9 +120,14 @@ const recordId = (key) => {
   return _id;
 };
 
+// The app's Mongoose model for a collection, if it has one (used to spot restores that would leave
+// records the current app considers invalid, e.g. after a schema change)
+const modelFor = (models, collection) => models.find((m) => m.collection && m.collection.collectionName === collection);
+
 const createBackupsRouter = ({
   getDb = () => store.getBackupDb(mongoose.connection),
   getAppDb = () => mongoose.connection.db,
+  getModels = () => Object.values(mongoose.models),
   getScheduler = dbBackups.getScheduler,
   env = process.env,
 } = {}) => {
@@ -245,6 +250,7 @@ const createBackupsRouter = ({
       const backupId = req.body?.backupId;
       const reason = restore.validateReason(req.body?.reason);
       const allowNew = req.body?.allowNewCollections === true;
+      const allowSchemaMismatch = req.body?.allowSchemaMismatch === true;
       const requested = requestedRecords(req.body);
       const db = getDb();
       const appDb = getAppDb();
@@ -263,6 +269,23 @@ const createBackupsRouter = ({
         const previousText = liveDoc ? serializeRecord(liveDoc) : null;
         const previous = previousText ? await encryptForRecipient(Buffer.from(previousText), recipient) : null;
         prepared.push({ r, target, liveDoc, plan, previous, previousHash: previousText ? sha256(previousText) : null });
+      }
+
+      // Records the current app would reject (e.g. a field made required since the backup) can stop
+      // the app working, so the admin has to confirm those explicitly
+      const models = getModels();
+      const mismatches = prepared
+        .map((p) => ({
+          collection: p.r.collection,
+          id: p.r.id,
+          problems: restore.newSchemaProblems(modelFor(models, p.r.collection), restore.resultOf(p.plan, p.liveDoc), p.liveDoc),
+        }))
+        .filter((m) => m.problems.length);
+      if (mismatches.length && !allowSchemaMismatch) {
+        throw Object.assign(
+          httpError(409, "Restoring would leave records that don't fit the app's current data rules. Confirm to restore anyway."),
+          { code: "schema-mismatch", details: mismatches }
+        );
       }
 
       const afters = await inTransaction(prepared.length, async (session) => {
@@ -398,7 +421,9 @@ const createBackupsRouter = ({
   // Known errors carry a status; anything else is logged and reported generically
   router.use((err, req, res, next) => {
     if (err.status) {
-      return res.status(err.status).json({ error: `❌ ${err.message}`, ...(err.code ? { code: err.code, collection: err.collection } : {}) });
+      return res
+        .status(err.status)
+        .json({ error: `❌ ${err.message}`, ...(err.code ? { code: err.code, collection: err.collection, details: err.details } : {}) });
     }
     console.error("Backup API error:", err.message);
     return res.status(500).json({ error: "❌ The backup request failed. Please try again." });

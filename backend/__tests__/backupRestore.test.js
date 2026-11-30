@@ -211,3 +211,49 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     await expect(applyPlan(apps, plan, null)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/email/) });
   });
 });
+
+describe("schema checks", () => {
+  const mongoose = require("mongoose");
+  const { resultOf, schemaProblems, newSchemaProblems } = require("../services/dbBackups/restore");
+  const Thing =
+    mongoose.models.SchemaCheckThing ||
+    mongoose.model(
+      "SchemaCheckThing",
+      new mongoose.Schema({
+        cycle: { type: String, required: true, default: "2026-fall" },
+        status: { type: String, enum: ["Open", "Closed"] },
+        ownerId: mongoose.Schema.Types.ObjectId,
+        nested: { level: { type: Number, min: 0 } },
+      }),
+      "schemachecks"
+    );
+  const id = new ObjectId();
+
+  test("a field the app now requires is reported even though the model has a default", () => {
+    expect(schemaProblems(Thing, { _id: id, status: "Open" })).toEqual(["cycle is required by the app but missing"]);
+  });
+
+  test("other rule breaks are reported; valid records and ObjectIds pass", () => {
+    expect(schemaProblems(Thing, { _id: id, cycle: "x", status: "Archived" })).toEqual([expect.stringMatching(/^status: .*not a valid enum/)]);
+    expect(schemaProblems(Thing, { _id: id, cycle: "x", status: "Open", ownerId: new ObjectId() })).toEqual([]);
+    expect(schemaProblems(undefined, { anything: true })).toEqual([]);
+  });
+
+  test("only problems the restore introduces count", () => {
+    const live = { _id: id, status: "Archived", cycle: "2026-fall" }; // already invalid
+    const after = { _id: id, status: "Archived" }; // and now missing cycle too
+    expect(newSchemaProblems(Thing, after, live)).toEqual(["cycle is required by the app but missing"]);
+    expect(newSchemaProblems(Thing, live, live)).toEqual([]);
+  });
+
+  test("resultOf applies $set/$unset paths in memory without touching the original", () => {
+    const live = { _id: id, cycle: "2026-fall", nested: { level: 1, keep: true }, ownerId: new ObjectId() };
+    const after = resultOf({ kind: "update", update: { $set: { "nested.level": -1, status: "Open" }, $unset: { cycle: "" } } }, live);
+    expect(after).toEqual({ _id: id, nested: { level: -1, keep: true }, ownerId: live.ownerId, status: "Open" });
+    expect(after.ownerId).toBeInstanceOf(ObjectId);
+    expect(live.cycle).toBe("2026-fall");
+    const problems = newSchemaProblems(Thing, after, live);
+    expect(problems).toHaveLength(2);
+    expect(problems).toEqual(expect.arrayContaining(["cycle is required by the app but missing", expect.stringMatching(/^nested.level: .*minimum/)]));
+  });
+});

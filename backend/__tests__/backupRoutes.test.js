@@ -511,6 +511,55 @@ const uri = process.env.BACKUP_TEST_MONGO_URI;
     });
   });
 
+  test("a restore that would break the app's current data rules needs explicit confirmation", async () => {
+    const mongoose = require("mongoose");
+    const Strict =
+      mongoose.models.RouteSchemaThing ||
+      mongoose.model("RouteSchemaThing", new mongoose.Schema({ cycle: { type: String, required: true, default: "2026-fall" }, name: String }), "routeschemas");
+    const thingId = new ObjectId();
+    const old = { _id: thingId, name: "from before cycles existed" }; // no cycle
+    const { manifest } = buildPayload({ sourceDb: "app", collections: [{ name: "routeschemas", docs: [old] }] });
+    const id = (await store.insertBackup(db, { createdAt: new Date(), sizeBytes: 1, data: Buffer.from("x") }, manifest)).toHexString();
+    await appDb.collection("routeschemas").deleteMany({});
+    await appDb.collection("routeschemas").insertOne({ _id: thingId, name: "current", cycle: "2027-winter" });
+    const strictApp = await startApp({
+      getDb: () => db,
+      getAppDb: () => appDb,
+      getModels: () => [Strict],
+      getScheduler: () => ({ tick: jest.fn() }),
+      env: { BACKUP_ENCRYPTION_PUBLIC_KEY: RECIPIENT },
+    });
+    try {
+      const body = async (extra = {}) => ({
+        backupId: id,
+        reason,
+        records: [{ collection: "routeschemas", id: thingId.toHexString(), record: serializeRecord(old), expectedLiveHash: (await (await call(strictApp.base, `/live/routeschemas/${thingId}`)).json()).hash, mode: "record" }],
+        ...extra,
+      });
+      const refused = await call(strictApp.base, "/restore", { method: "POST", body: await body() });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        code: "schema-mismatch",
+        details: [{ collection: "routeschemas", id: thingId.toHexString(), problems: ["cycle is required by the app but missing"] }],
+      });
+      expect((await appDb.collection("routeschemas").findOne({ _id: thingId })).name).toBe("current");
+
+      // restoring just the name is fine: it doesn't break any rule
+      const partial = await call(strictApp.base, "/restore", {
+        method: "POST",
+        body: { ...(await body()), records: [{ ...(await body()).records[0], mode: "partial", fields: ["name"] }] },
+      });
+      expect(partial.status).toBe(200);
+      expect(await appDb.collection("routeschemas").findOne({ _id: thingId })).toMatchObject({ name: "from before cycles existed", cycle: "2027-winter" });
+
+      const confirmed = await call(strictApp.base, "/restore", { method: "POST", body: await body({ allowSchemaMismatch: true }) });
+      expect(confirmed.status).toBe(200);
+      expect((await appDb.collection("routeschemas").findOne({ _id: thingId })).cycle).toBeUndefined();
+    } finally {
+      await strictApp.close();
+    }
+  });
+
   test("malformed ids are refused", async () => {
     expect((await call(app.base, `/live/settings?id=${encodeURIComponent('{"$gt":""}')}`)).status).toBe(400);
     expect((await call(app.base, "/live/settings?id=a&id=b")).status).toBe(400);

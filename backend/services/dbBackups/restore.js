@@ -175,6 +175,69 @@ const applyPlan = async (collection, plan, liveDoc, session) => {
   return collection.findOne({ _id }, options);
 };
 
+// The record a plan would leave behind, worked out in memory (plans only use $set/$unset on paths)
+const resultOf = (plan, liveDoc) => {
+  if (plan.kind !== "update") return plan.doc;
+  // copy through canonical Extended JSON so ObjectIds, dates etc. keep their types
+  const doc = format.parseRecord(format.serializeRecord(liveDoc));
+  const walk = (path, create) => {
+    const segments = path.split(".");
+    let parent = doc;
+    for (const seg of segments.slice(0, -1)) {
+      if (!isPlainObject(parent[seg])) {
+        if (!create) return {};
+        parent[seg] = {};
+      }
+      parent = parent[seg];
+    }
+    return { parent, key: segments[segments.length - 1] };
+  };
+  for (const [path, value] of Object.entries(plan.update.$set || {})) {
+    const { parent, key } = walk(path, true);
+    parent[key] = value;
+  }
+  for (const path of Object.keys(plan.update.$unset || {})) {
+    const { parent, key } = walk(path, false);
+    if (parent) delete parent[key];
+  }
+  return doc;
+};
+
+const pathValue = (doc, path) =>
+  path.split(".").reduce((value, key) => (isPlainObject(value) ? value[key] : undefined), doc);
+
+// Ways a record doesn't fit the app's current model for its collection (none if the app has no
+// model for it). Required fields are checked on the raw record, because restores write it as-is
+// and a model default (e.g. a cycle) would otherwise hide that the field is missing.
+const schemaProblems = (Model, doc) => {
+  if (!Model || !doc) return [];
+  const problems = Model.schema
+    .requiredPaths()
+    .filter((path) => {
+      const value = pathValue(doc, path);
+      return value === undefined || value === null;
+    })
+    .map((path) => `${path} is required by the app but missing`);
+  try {
+    const error = new Model(doc).validateSync();
+    if (error) {
+      for (const e of Object.values(error.errors)) {
+        const message = `${e.path}: ${e.message}`;
+        if (!problems.some((p) => p.startsWith(`${e.path} `))) problems.push(message);
+      }
+    }
+  } catch (err) {
+    problems.push(err.message);
+  }
+  return problems;
+};
+
+// Problems a restore would introduce (ones the live record already has don't count)
+const newSchemaProblems = (Model, after, live) => {
+  const existing = new Set(schemaProblems(Model, live));
+  return schemaProblems(Model, after).filter((p) => !existing.has(p));
+};
+
 const validateReason = (reason) => {
   if (typeof reason !== "string" || reason.trim().length < 3 || reason.length > MAX_REASON_LENGTH) {
     throw httpError(400, `Give a reason for the restore (3-${MAX_REASON_LENGTH} characters).`);
@@ -183,6 +246,9 @@ const validateReason = (reason) => {
 };
 
 module.exports = {
+  resultOf,
+  schemaProblems,
+  newSchemaProblems,
   isPlainObject,
   mergeItems,
   recordHash,
