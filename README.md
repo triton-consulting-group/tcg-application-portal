@@ -1,160 +1,53 @@
 # TCG Application Portal
 
-A full-stack web application for managing TCG applications, built with React and Node.js.
+Triton Consulting Group's recruitment portal. Applicants submit applications, and the board reviews them in an admin dashboard.
 
-## Project Overview
+> **These docs describe `main` as of November 30, 2026.** Open pull requests change parts of the app, including recruitment rounds and grading, admin settings, email and CI. Update the docs when they merge.
 
-The TCG Application Portal is a modern web application that provides a platform for managing applications. It features a React frontend with Chakra UI for a beautiful, responsive interface, and a Node.js/Express backend with MongoDB for data persistence.
+**New to the project? Start with the [first-day setup guide](SETUP.md).**
 
-## Features
+## How it fits together
 
-- User authentication and authorization
-- Application submission and management
-- File upload capabilities
-- RESTful API backend
-- Modern, responsive UI with Chakra UI
-- MongoDB database integration
-
-## Tech Stack
-
-### Frontend
-
-- React
-- Chakra UI for components and styling
-- React Router for navigation
-- Axios for API requests
-- Framer Motion for animations
-
-### Backend
-
-- Node.js
-- Express.js
-- MongoDB with Mongoose
-- Multer for file uploads
-- CORS enabled
-- Environment variable support with dotenv
-
-## Installation
-
-1. Clone the repository:
-
-```bash
-git clone https://github.com/triton-consulting-group/tcg-application-portal
-cd tcg-application-portal
-```
-
-2. Install backend dependencies:
-
-```bash
-cd backend
-npm install
-```
-
-3. Install frontend dependencies:
-
-```bash
-cd ../frontend
-npm install
-```
-
-4. Create a `.env` file in the backend directory with the following variables:
-
-```
-PORT=5002
-MONGODB_URI=your_mongodb_connection_string
-# Add any other required environment variables
-```
-
-## Running the Application
-
-1. Start the backend server:
-
-```bash
-cd backend
-npm start
-```
-
-2. In a new terminal, start the frontend development server:
-
-```bash
-cd frontend
-npm start
-```
-
-The frontend will be available at `http://localhost:3000` and the backend at `http://localhost:5002`.
-
-## Development
-
-### Frontend Development
-
-- The frontend is built with Create React App
-- Use `npm start` to run the development server
-- Use `npm run build` to create a production build
-
-### Backend Development
-
-- The backend API is built with Express.js
-- Main server file is `server.js`
-- API routes are in the `routes` directory
-- Database models are in the `models` directory
-
-## Project Structure
+| Part | Technology | Folder or service |
+| --- | --- | --- |
+| Website | React (Create React App), Chakra UI | `frontend/`, hosted on Vercel |
+| API | Node.js, Express, Mongoose | `backend/`, hosted on Railway |
+| Database | MongoDB | MongoDB Atlas |
+| File uploads | Multer | AWS S3 (local disk when S3 is not configured) |
+| Sign-in | Google through Firebase | The backend verifies each Firebase ID token |
 
 ```
 tcg-application-portal/
-├── frontend/
-│   ├── src/
-│   ├── public/
-│   └── package.json
-├── backend/
-│   ├── config/
-│   ├── models/
-│   ├── routes/
-│   ├── uploads/
-│   ├── server.js
-│   └── package.json
+├── frontend/       website
+├── backend/        API: config/, middleware/, models/, routes/, services/, utils/, scripts/
+├── loadtest/       local load tests
+├── SETUP.md        first-day setup guide
 └── README.md
 ```
+
+## Settings
+
+Each app has an example file that lists its settings: [`backend/.env.example`](backend/.env.example) and [`frontend/.env.example`](frontend/.env.example). Copy each to `.env` in the same folder. Production values are set in the hosting services, never in the repository.
+
+## Common commands
+
+| Command | Run from | What it does |
+| --- | --- | --- |
+| `npm run install:all` | main folder | Installs all app packages |
+| `npm run dev` | main folder | Starts the backend and website together |
+| `npm test` | `backend/` | Backend tests |
+| `CI=true npm test -- --watchAll=false` | `frontend/` | Frontend tests |
+| `npm run build` | main folder | Production build of the website |
+
+See also [`backend/scripts/README.md`](backend/scripts/README.md) for admin and data scripts.
 
 ## Case Night Assignment System
 
 The application includes a comprehensive case night assignment system that automatically groups applicants based on their preferences and manages the entire case night logistics.
 
-### System Overview
+### Configuration
 
-The case night assignment system consists of:
-- **Automatic group assignment** based on applicant preferences
-- **Export functionality** for spreadsheet management
-- **Email notification system** (ready for implementation)
-- **Admin interface** for viewing and managing assignments
-
-### Current Configuration
-
-**File:** `backend/config/caseNightConfig.js`
-
-```javascript
-const CASE_NIGHT_CONFIG = {
-  slots: {
-    A: "6:00 PM-7:00 PM",
-    B: "7:00 PM-8:00 PM", 
-    C: "8:00 PM-9:00 PM"
-  },
-  maxCapacity: {
-    tech: 200,     // Increased for current volume
-    nonTech: 200   // Increased for current volume
-  },
-  date: "September 10th, 2025",
-  groupSize: 4,    // Number of people per case group
-  maxGroupsPerSlot: 50  // Maximum groups per time slot
-};
-```
-
-### How the Assignment Algorithm Works
-
-1. **Preference-Based Assignment**: Applicants are first assigned to their preferred time slots
-2. **Group Formation**: Applicants are grouped into teams of 4 people
-3. **Overflow Handling**: If preferred slots are full, applicants are assigned to available slots
-4. **Balanced Distribution**: The algorithm ensures even distribution across time slots
+Time slots, the displayed date, group size and the maximum number of groups per slot are in [`backend/config/caseNightConfig.js`](backend/config/caseNightConfig.js). Slot IDs (`A`, `B`, `C`) are what applications store, so change a slot's time label rather than its ID.
 
 ### Running Case Group Assignments
 
@@ -209,122 +102,30 @@ When viewing individual applications, associates can see:
 - Visual badges for each available time slot
 - Clear time labels (e.g., "6:00 PM-7:00 PM")
 
-### Modifying Case Night Configuration
-
-#### Changing Time Slots
-Edit `backend/config/caseNightConfig.js`:
-```javascript
-slots: {
-  A: "6:00 PM-7:00 PM",    // Change this time
-  B: "7:00 PM-8:00 PM",    // Change this time
-  C: "8:00 PM-9:00 PM",    // Change this time
-  D: "9:00 PM-10:00 PM"    // Add new slot
-}
-```
-
-#### Adjusting Capacity
-```javascript
-maxCapacity: {
-  tech: 300,     // Increase for larger events
-  nonTech: 300
-},
-groupSize: 4,    // Change group size if needed
-maxGroupsPerSlot: 75  // Adjust based on capacity
-```
-
-#### Changing the Date
-Update `date` in `backend/config/caseNightConfig.js`.
-
-### Data Management
-
-#### Database Schema
-The system uses a `CaseGroupAssignment` model that stores:
-- Application reference and applicant details
-- Time slot and group assignment
-- Email notification status
-- Assignment metadata and notes
-
-#### Export Format
+### Export Format
 The CSV export includes:
 - Candidate Type (Tech/Non-Tech)
-- Time Slot (e.g., "6:00 PM-7:00 PM")
+- Time Slot
 - Group Number and Group ID
 - Applicant Name, Email, Major, Student Year
 - Applied Before status and Assignment Status
 - Assignment timestamp
 
-### Troubleshooting
+Exports contain applicant data. `backend/exports/` is ignored by Git; don't share the files outside the portal's authorized users. To run scripts against another database, see [`backend/PRODUCTION_EXPORTS.md`](backend/PRODUCTION_EXPORTS.md).
 
-#### Common Issues
+## Application Window
 
-1. **"No assignments found"** - Run the assignment script first
-2. **"Duplicate key error"** - Clear existing assignments before re-running
-3. **"Schema not registered"** - Ensure all models are properly imported
+[`backend/config/deadlineConfig.js`](backend/config/deadlineConfig.js) sets when applications open and close:
 
-#### Reset Assignments
-To clear all assignments and start fresh:
-```bash
-cd backend
-node scripts/assignCaseGroups.js --apply
-```
+| Setting | Meaning |
+| --- | --- |
+| `isActive` | Whether the server enforces the window |
+| `applicationStart` | When applications open (ISO 8601 with time zone) |
+| `applicationDeadline` | When applications close (ISO 8601 with time zone) |
+| `preStartMessage`, `message` | Text shown before opening and after closing |
 
-### Future Enhancements
-
-The system is designed to support:
-- **Email notifications** to applicants with their case night details
-- **Manual assignment adjustments** through the admin interface
-- **Real-time group management** and member swapping
-- **Integration with calendar systems** for automated scheduling
-
-## Application Deadline Management
-
-The application portal includes automatic deadline enforcement to prevent submissions after the specified deadline.
-
-### Configuration
-
-**File:** `backend/config/deadlineConfig.js`
-
-```javascript
-const DEADLINE_CONFIG = {
-  // Application deadline: Saturday noon EST (2 days after Thursday info night)
-  applicationDeadline: "2025-09-14T12:00:00-05:00", // Saturday noon EST
-  isActive: true, // Easy toggle for testing/debugging
-  message: "Applications are now closed. Thank you for your interest in TCG!",
-  
-  // Timezone information for reference
-  timezone: "EST (Eastern Standard Time)",
-  
-  // Future cycles: Update the applicationDeadline date above
-  // Format: YYYY-MM-DDTHH:mm:ss-HH:mm (ISO 8601 with timezone)
-  // Example: "2026-09-12T12:00:00-05:00" for next year
-};
-```
-
-### How It Works
-
-1. **Backend Validation**: The application submission route checks the deadline before processing
-2. **Frontend Prevention**: The application form disables submission and shows a closed message
-3. **User Experience**: Clear messaging when applications are closed
-4. **Easy Updates**: Simply update the date in the config file for future cycles
-
-### Updating for Future Cycles
-
-To update the deadline for a new application cycle:
-
-1. **Update the deadline date** in `backend/config/deadlineConfig.js`
-2. **Deploy the changes**
-3. **Test the deadline enforcement** (set `isActive: false` temporarily for testing)
-
-### Testing Deadline Functionality
-
-- Set `isActive: false` in the config to disable deadline checking
-- Temporarily set a past date to test the closed state
-- The system will show "Applications Closed" message and disable the submit button
+The server refuses submissions and edits outside the window. For a new cycle, update the two dates and messages, then deploy. For local testing, see step 6 of the [setup guide](SETUP.md#6-allow-test-applications).
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Push to the branch
-5. Create a Pull Request
+Create a branch from the latest `main`, run the tests, and open a pull request. See [Making a change](SETUP.md#making-a-change). If you delete code on purpose and `removed-code/` exists, add a record there.

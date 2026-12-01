@@ -47,3 +47,6 @@ Thumbs.db
 
 # Local planning docs
 /docs/
+
+# Example settings files contain no secrets and belong in the repo
+!.env.example
