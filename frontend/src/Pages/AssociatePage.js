@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import "./associatePage.css";
 import { onAuthStateChanged } from "firebase/auth";
@@ -240,14 +240,28 @@ const AssociatePage = () => {
     setSelectedApplication((prev) => (prev && prev._id === applicationId ? withComments(prev) : prev));
   };
 
-  // The progress board only has ids; open the full application this page already loaded
-  const openApplicantById = (applicationId) => {
-    const application = applications.find((app) => app._id === applicationId);
-    if (application) {
-      setSelectedApplication(application);
-    } else {
-      alert("This applicant isn't loaded on this page yet. Refresh the page to view them.");
+  // The progress board only has ids. Fetch the applicant fresh: this page's copy can be hours old,
+  // and a stale status would show grade buttons for the wrong round.
+  const latestOpenRequest = useRef(null);
+  const openApplicantById = async (applicationId) => {
+    latestOpenRequest.current = applicationId;
+    let application;
+    try {
+      const headers = await getAdminAuthHeaders();
+      application = (await axios.get(`${API_BASE_URL}/api/applications/${applicationId}`, { headers })).data;
+    } catch (error) {
+      console.error("Error loading applicant:", error);
+      // Fall back to this page's copy; the server still refuses a grade for the wrong round
+      application = applications.find((app) => app._id === applicationId);
+      if (!application) {
+        if (latestOpenRequest.current === applicationId) {
+          alert(error.response?.data?.error || "Failed to load this applicant. Please try again.");
+        }
+        return;
+      }
     }
+    // A slower earlier click must not replace the applicant clicked last
+    if (latestOpenRequest.current === applicationId) setSelectedApplication(application);
   };
 
   if (loading) return <p>Loading applications...</p>;
