@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const net = require("net");
 const { spawn } = require("child_process");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const cfg = require("./lib/config");
 
 const children = [];
@@ -47,8 +47,12 @@ const startChild = (name, cmd, args, opts) => {
   fs.mkdirSync(cfg.LOGS_DIR, { recursive: true });
 
   console.log("[stack] starting MongoDB (first run downloads the server binary, ~1 min)...");
-  const mongo = await MongoMemoryServer.create({ instance: { port: cfg.MONGO_PORT, ip: "127.0.0.1", dbName: "test" } });
-  const mongoUri = `mongodb://127.0.0.1:${cfg.MONGO_PORT}/test`;
+  // A one-member replica set, like Atlas: grading saves each grade in a transaction, which needs one
+  const mongo = await MongoMemoryReplSet.create({
+    replSet: { count: 1, dbName: "test", storageEngine: "wiredTiger" },
+    instanceOpts: [{ port: cfg.MONGO_PORT, ip: "127.0.0.1" }],
+  });
+  const mongoUri = mongo.getUri("test");
   console.log(`[stack] MongoDB ready at ${mongoUri}`);
 
   console.log("[stack] starting Firebase Auth emulator...");
@@ -58,7 +62,7 @@ const startChild = (name, cmd, args, opts) => {
   await waitForPort(9099, "Auth emulator");
   console.log(`[stack] Auth emulator ready at ${cfg.AUTH_EMULATOR_HOST}`);
 
-  console.log("[stack] starting backend...");
+  console.log(`[stack] starting backend from ${cfg.BACKEND_DIR}...`);
   const { child: backend, logFile } = startChild("backend", process.execPath, [path.join(cfg.ROOT, "backend-entry.js")], {
     cwd: cfg.ROOT,
     env: { ...process.env, MONGO_URI: mongoUri },
@@ -68,7 +72,7 @@ const startChild = (name, cmd, args, opts) => {
   console.log(`[stack] backend ready at ${cfg.BACKEND_URL} (log: ${logFile})`);
 
   fs.writeFileSync(cfg.STACK_FILE, JSON.stringify({ mongoUri, backendPid: backend.pid, startedAt: new Date().toISOString() }, null, 2));
-  console.log("[stack] up. Leave this running; in another tab run `npm run rush` or `npm run review`. Ctrl+C to stop.");
+  console.log("[stack] up. Leave this running; in another tab run `npm run rush`, `npm run review` or `npm run grading`. Ctrl+C to stop.");
 
   const shutdown = async () => {
     console.log("\n[stack] stopping...");
