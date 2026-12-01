@@ -1,45 +1,42 @@
-# TCG Application Portal - Scripts Directory
+# Backend scripts
 
-## 📁 Overview
-This directory contains utility scripts for the TCG Application Portal backend.
+Run from `backend/`, for example `node scripts/createSuperAdmin.js`.
 
-## 🚀 Essential Scripts
+**Before running any script, check which database `MONGO_URI` points to.** Many scripts change or delete records. Read a script before you run it, and never run test data scripts against production. Exports contain applicant data.
 
-### `createSuperAdmin.js`
-**Purpose**: Creates the initial super admin user for the application
-**Usage**: 
-```bash
-node scripts/createSuperAdmin.js
-```
-**When to run**: Once during initial setup or when you need to create/update the super admin
+## Admins
 
-## 🔧 Migration Scripts (One-time Use)
+| Script | What it does |
+| --- | --- |
+| `createSuperAdmin.js <email> "<Full Name>"` | Creates or updates a super admin |
+| `createRegularAdmin.js <email> "<Full Name>"` | Creates a regular admin. Always give both: without them it uses a placeholder account. |
+| `addAdmins.js`, `addSuperAdmins.js` | Add admins from a roster file. Copy `admin-roster.example.json` to `admin-roster.local.json` (ignored by Git). |
+| `checkProductionAdmins.js`, `testRegularAdmin.js` | List admins and permissions. The first reads `production.env`. |
 
-- `addStatusHistory.js` - Adds status history to existing applications
-- `fixStatusHistory.js` - Fixes status history issues
+## Case groups and exports
 
-## 🎯 For Collaborators
+| Script | What it does |
+| --- | --- |
+| `assignCaseGroups.js` | Builds case groups. Preview only unless you add `--apply`. |
+| `exportCaseGroups.js` | Exports case groups to CSV |
+| `exportAllApplicants.js` | Exports all applications |
 
-### Production Setup
-1. Run `node scripts/createSuperAdmin.js` to set up the super admin
-2. All other scripts are optional and for development/testing
+## Managing applications
 
-### Development
-- For load testing, see [`loadtest/README.md`](../../loadtest/README.md)
-- Migration scripts are for one-time data fixes
+`deleteApplication.js`, `deleteDuplicateApplications.js` (supports `--dry-run`), `detectDuplicateNames.js`, `checkApplications.js`
 
-## 📈 Current System Status
+## One-time data fixes
 
-- **Total Applications**: 626
-- **Pagination**: 30 applications per page
-- **Total Pages**: 21
-- **Performance**: Optimized for 300+ applications
-- **Features**: First/Last pagination buttons, search, filtering
+`addStatusHistory.js`, `fixStatusHistory.js`, `fixBrokenFileLinks.js`, `fixCaseNightPreferences.js`, `fixScalingTestData.js`, `migrateToS3.js`
 
-## 🔄 Recent Updates
+These were written for past data problems. Don't run them unless you know the problem applies.
 
-- Added First/Last pagination buttons
-- Fixed frontend to show all 626 applications
-- Implemented client-side pagination with 30 apps per page
-- Added comprehensive testing scripts
-- Optimized database connections and rate limiting 
+## Test data and connection checks
+
+| Script | What it does |
+| --- | --- |
+| `generateTestApplications.js`, `populate5Applicants.js`, `populateTestData.js` | Add made-up applications. `populateTestData.js` first deletes records with `@test.com` emails. |
+| `verifyTestApplications.js` | Shows application counts |
+| `testS3Basic.js`, `testS3Config.js`, `testS3Connection.js` | Check S3 settings |
+| `testProductionAPI.js` | Checks that the deployed site responds |
+| `testEmail.js` | Checks email settings and sends a test email to `TEST_EMAIL` |
