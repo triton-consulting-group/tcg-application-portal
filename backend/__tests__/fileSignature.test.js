@@ -5,7 +5,10 @@ const {
   familyOf,
   resolveFamily,
   isAllowedExtension,
-  matchesSignature
+  matchesSignature,
+  detectContentType,
+  isFamilyAllowedForField,
+  fieldRejectionMessage
 } = require("../utils/fileSignature");
 const { decodeUploadName } = require("../utils/uploadFilename");
 
@@ -17,13 +20,14 @@ const PDF = Buffer.from("%PDF-1.7\n");
 const PNG = hex(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
 const JPEG = hex(0xff, 0xd8, 0xff, 0xe0);
 const GIF89 = Buffer.from("GIF89a");
+const WEBP = Buffer.concat([Buffer.from("RIFF"), hex(0x10, 0, 0, 0), Buffer.from("WEBPVP8 ")]);
 const GIF87 = Buffer.from("GIF87a");
 const ZIP = hex(0x50, 0x4b, 0x03, 0x04);
 const OLE = hex(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
 
 test("allowlist is the old set plus the JPEG aliases and the peek is 1024 bytes", () => {
   expect([...ALLOWED_EXTENSIONS].sort()).toEqual(
-    [".doc", ".docx", ".gif", ".jfif", ".jpe", ".jpeg", ".jpg", ".pdf", ".pjp", ".pjpeg", ".png"]
+    [".doc", ".docx", ".jfif", ".jpe", ".jpeg", ".jpg", ".pdf", ".pjp", ".pjpeg", ".png"]
   );
   expect(SIGNATURE_BYTES_NEEDED).toBe(1024);
 });
@@ -32,7 +36,8 @@ test("familyOf groups extensions", () => {
   expect(familyOf(".pdf")).toBe("pdf");
   expect(familyOf(".DOCX")).toBe("word");
   expect(familyOf(".doc")).toBe("word");
-  for (const e of [".jpg", ".jpeg", ".jfif", ".jpe", ".pjpeg", ".pjp", ".png", ".gif"]) expect(familyOf(e)).toBe("image");
+  for (const e of [".jpg", ".jpeg", ".jfif", ".jpe", ".pjpeg", ".pjp", ".png"]) expect(familyOf(e)).toBe("image");
+  expect(familyOf(".gif")).toBeNull();
   expect(familyOf(".exe")).toBeNull();
   expect(familyOf("")).toBeNull();
 });
@@ -87,15 +92,19 @@ describe("word family (.doc and .docx)", () => {
 });
 
 describe("image family", () => {
-  test.each([".jpg", ".jpeg", ".png", ".gif"])("%s accepts any of the image headers", (ext) => {
-    for (const head of [JPEG, PNG, GIF87, GIF89]) expect(matchesSignature(ext, withBody(head))).toBe(true);
+  test.each([".jpg", ".jpeg", ".png"])("%s accepts JPEG, PNG and WebP headers", (ext) => {
+    for (const head of [JPEG, PNG, WEBP]) expect(matchesSignature(ext, withBody(head))).toBe(true);
+  });
+
+  test.each([".jpg", ".png"])("%s no longer accepts GIF bytes", (ext) => {
+    for (const head of [GIF87, GIF89]) expect(matchesSignature(ext, withBody(head))).toBe(false);
   });
 
   test("a PNG saved as .jpg is fine", () => {
     expect(matchesSignature(".jpg", withBody(PNG))).toBe(true);
   });
 
-  test.each([".jpg", ".jpeg", ".png", ".gif"])("%s rejects non-images", (ext) => {
+  test.each([".jpg", ".jpeg", ".png"])("%s rejects non-images", (ext) => {
     expect(matchesSignature(ext, Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBe(false);
     expect(matchesSignature(ext, withBody(PDF))).toBe(false);
     expect(matchesSignature(ext, withBody(ZIP))).toBe(false);
@@ -115,7 +124,7 @@ describe("things that must still be rejected", () => {
   const text = Buffer.from("hello world, plain text");
   const script = Buffer.from("#!/bin/sh\necho hi\n");
 
-  test.each([".pdf", ".png", ".jpg", ".gif", ".doc", ".docx"])("%s rejects exe, html, text and script content", (ext) => {
+  test.each([".pdf", ".png", ".jpg", ".doc", ".docx"])("%s rejects exe, html, text and script content", (ext) => {
     for (const body of [exe, html, text, script]) expect(matchesSignature(ext, body)).toBe(false);
   });
 });
@@ -172,7 +181,7 @@ describe("WebP, RTF and HEIC", () => {
   const rtf = Buffer.from("{\\rtf1\\ansi\\deff0 hello}");
 
   test("WebP is accepted for any image extension, other RIFF is not", () => {
-    for (const ext of [".jpg", ".png", ".gif"]) expect(matchesSignature(ext, webp)).toBe(true);
+    for (const ext of [".jpg", ".png"]) expect(matchesSignature(ext, webp)).toBe(true);
     expect(matchesSignature(".jpg", wave)).toBe(false);
     expect(matchesSignature(".jpg", webp.subarray(0, 11))).toBe(false);
     expect(matchesSignature(".pdf", webp)).toBe(false);
@@ -188,5 +197,66 @@ describe("WebP, RTF and HEIC", () => {
   test("HEIC stays rejected", () => {
     expect(matchesSignature(".jpg", heic)).toBe(false);
     expect(matchesSignature(".png", heic)).toBe(false);
+  });
+});
+
+describe("falls back to MIME only for known types", () => {
+  test("image/gif no longer resolves", () => {
+    expect(resolveFamily("party", "image/gif")).toBeNull();
+    expect(resolveFamily("party.gif", "image/gif")).toBeNull();
+  });
+});
+
+describe("detectContentType", () => {
+  const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  test("reports the type of the bytes", () => {
+    expect(detectContentType("pdf", withBody(PDF))).toBe("application/pdf");
+    expect(detectContentType("word", withBody(OLE))).toBe("application/msword");
+    expect(detectContentType("word", withBody(ZIP))).toBe(DOCX);
+    expect(detectContentType("word", Buffer.from("{\\rtf1 hi"))).toBe("application/rtf");
+    expect(detectContentType("image", withBody(JPEG))).toBe("image/jpeg");
+    expect(detectContentType("image", withBody(PNG))).toBe("image/png");
+    expect(detectContentType("image", withBody(WEBP))).toBe("image/webp");
+  });
+
+  test("never reports svg or html, and returns null for mismatches", () => {
+    for (const family of ["pdf", "word", "image"]) {
+      expect(detectContentType(family, Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeNull();
+      expect(detectContentType(family, Buffer.from("<html></html>"))).toBeNull();
+      expect(detectContentType(family, Buffer.alloc(0))).toBeNull();
+    }
+    expect(detectContentType("image", withBody(PDF))).toBeNull();
+    expect(detectContentType("pdf", withBody(PNG))).toBeNull();
+    expect(detectContentType(null, withBody(PDF))).toBeNull();
+    expect(detectContentType("other", withBody(PDF))).toBeNull();
+  });
+});
+
+describe("per-field families", () => {
+  test("resume and transcript take pdf and word only", () => {
+    for (const field of ["resume", "transcript"]) {
+      expect(isFamilyAllowedForField(field, "pdf")).toBe(true);
+      expect(isFamilyAllowedForField(field, "word")).toBe(true);
+      expect(isFamilyAllowedForField(field, "image")).toBe(false);
+    }
+  });
+
+  test("image takes images only", () => {
+    expect(isFamilyAllowedForField("image", "image")).toBe(true);
+    expect(isFamilyAllowedForField("image", "pdf")).toBe(false);
+    expect(isFamilyAllowedForField("image", "word")).toBe(false);
+  });
+
+  test("unknown fields and missing families are never allowed", () => {
+    expect(isFamilyAllowedForField("attachment", "pdf")).toBe(false);
+    expect(isFamilyAllowedForField("resume", null)).toBe(false);
+  });
+
+  test("messages are field specific", () => {
+    expect(fieldRejectionMessage("resume")).toBe("❌ Resume must be a PDF or Word document.");
+    expect(fieldRejectionMessage("transcript")).toBe("❌ Transcript must be a PDF or Word document.");
+    expect(fieldRejectionMessage("image")).toBe("❌ Profile picture must be a JPG or PNG image.");
+    expect(fieldRejectionMessage("attachment")).toBeUndefined();
   });
 });

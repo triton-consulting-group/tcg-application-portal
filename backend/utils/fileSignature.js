@@ -9,7 +9,7 @@ const path = require("path");
 
 const ALLOWED_EXTENSIONS = [
   ".pdf",
-  ".jpg", ".jpeg", ".jfif", ".jpe", ".pjpeg", ".pjp", ".png", ".gif",
+  ".jpg", ".jpeg", ".jfif", ".jpe", ".pjpeg", ".pjp", ".png",
   ".doc", ".docx"
 ];
 
@@ -24,8 +24,6 @@ const OLE = b(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1); // .doc
 const ZIP = b(0x50, 0x4b, 0x03, 0x04); // .docx
 const JPEG = b(0xff, 0xd8, 0xff);
 const PNG = b(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
-const GIF87 = ascii("GIF87a");
-const GIF89 = ascii("GIF89a");
 const RIFF = ascii("RIFF");
 const WEBP = ascii("WEBP");
 const RTF = ascii("{\\rtf");
@@ -40,8 +38,7 @@ const FAMILY_BY_EXTENSION = {
   ".jpe": "image",
   ".pjpeg": "image",
   ".pjp": "image",
-  ".png": "image",
-  ".gif": "image"
+  ".png": "image"
 };
 
 // Client MIME types that identify a family when the extension does not.
@@ -53,7 +50,6 @@ const FAMILY_BY_MIME = {
   "image/jpg": "image",
   "image/pjpeg": "image",
   "image/png": "image",
-  "image/gif": "image",
   "image/webp": "image"
 };
 
@@ -83,21 +79,46 @@ const isWebp = (buffer) =>
 const startsWithAny = (buffer, signatures) =>
   signatures.some((sig) => buffer.length >= sig.length && buffer.subarray(0, sig.length).equals(sig));
 
-// True when the leading bytes fit the family.
-const matchesFamily = (family, buffer) => {
-  if (!family || !Buffer.isBuffer(buffer)) return false;
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+// The Content-Type to store for a file whose leading bytes fit the family, or
+// null when they do not. Taken from the checked bytes, never from the client.
+const detectContentType = (family, buffer) => {
+  if (!family || !Buffer.isBuffer(buffer)) return null;
   const head = buffer.subarray(0, SIGNATURE_BYTES_NEEDED);
   switch (family) {
     case "pdf":
-      return head.indexOf(PDF_MARKER) !== -1;
+      return head.indexOf(PDF_MARKER) !== -1 ? "application/pdf" : null;
     case "word":
-      return startsWithAny(head, [OLE, ZIP, RTF]);
+      if (startsWithAny(head, [OLE])) return "application/msword";
+      if (startsWithAny(head, [ZIP])) return DOCX_TYPE;
+      if (startsWithAny(head, [RTF])) return "application/rtf";
+      return null;
     case "image":
-      return startsWithAny(head, [JPEG, PNG, GIF87, GIF89]) || isWebp(head);
+      if (startsWithAny(head, [JPEG])) return "image/jpeg";
+      if (startsWithAny(head, [PNG])) return "image/png";
+      if (isWebp(head)) return "image/webp";
+      return null;
     default:
-      return false;
+      return null;
   }
 };
+
+// True when the leading bytes fit the family.
+const matchesFamily = (family, buffer) => detectContentType(family, buffer) !== null;
+
+// Which families each upload field takes (matches the frontend file pickers),
+// and what to tell the applicant when a file does not fit.
+const FIELD_RULES = {
+  resume: { families: ["pdf", "word"], message: "❌ Resume must be a PDF or Word document." },
+  transcript: { families: ["pdf", "word"], message: "❌ Transcript must be a PDF or Word document." },
+  image: { families: ["image"], message: "❌ Profile picture must be a JPG or PNG image." }
+};
+
+const isFamilyAllowedForField = (fieldName, family) =>
+  Boolean(family) && Boolean(FIELD_RULES[fieldName]) && FIELD_RULES[fieldName].families.includes(family);
+
+const fieldRejectionMessage = (fieldName) => (FIELD_RULES[fieldName] || {}).message;
 
 // Same check, starting from the file extension.
 const matchesSignature = (ext, buffer) => matchesFamily(familyOf(ext), buffer);
@@ -105,9 +126,12 @@ const matchesSignature = (ext, buffer) => matchesFamily(familyOf(ext), buffer);
 module.exports = {
   ALLOWED_EXTENSIONS,
   SIGNATURE_BYTES_NEEDED,
+  detectContentType,
   extensionOf,
   familyOf,
+  fieldRejectionMessage,
   isAllowedExtension,
+  isFamilyAllowedForField,
   matchesFamily,
   matchesSignature,
   resolveFamily

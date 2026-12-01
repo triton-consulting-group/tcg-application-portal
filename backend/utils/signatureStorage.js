@@ -2,10 +2,10 @@
 // handing it to the real storage (multer-s3 or disk). Only the first few bytes
 // are held in memory; the rest of the upload streams straight through.
 const { PassThrough } = require("stream");
-const { SIGNATURE_BYTES_NEEDED, matchesFamily, resolveFamily } = require("./fileSignature");
+const { SIGNATURE_BYTES_NEEDED, detectContentType, resolveFamily } = require("./fileSignature");
 
 const BAD_CONTENT_MESSAGE =
-  "❌ That file doesn't look like a real PDF, Word document or image (JPG, PNG, GIF, WebP). Please re-export it and try again.";
+  "❌ That file doesn't look like a real PDF, Word document or image (JPG, PNG, WebP). Please re-export it and try again.";
 
 // code lets the route's upload error handler answer with a 400 and this message.
 const uploadRejected = (message) => Object.assign(new Error(message), { code: "UPLOAD_REJECTED" });
@@ -45,7 +45,8 @@ const withSignatureCheck = (inner) => ({
     const source = file.stream;
     peek(source, SIGNATURE_BYTES_NEEDED).then(
       ({ head, ended }) => {
-        if (!matchesFamily(family, head)) {
+        const detectedContentType = detectContentType(family, head);
+        if (!detectedContentType) {
           source.resume(); // drain so busboy can finish the request
           return cb(uploadRejected(BAD_CONTENT_MESSAGE));
         }
@@ -58,8 +59,9 @@ const withSignatureCheck = (inner) => ({
           source.once("error", (err) => replay.destroy(err));
           source.pipe(replay);
         }
-        // multer defines file.stream as read-only, so hand the inner storage a copy.
-        inner._handleFile(req, Object.assign({}, file, { stream: replay }), cb);
+        // multer defines file.stream as read-only, so hand the inner storage a copy. The copy also records
+        // the content type found from the checked bytes, for the storage to use instead of sniffing.
+        inner._handleFile(req, Object.assign({}, file, { stream: replay, detectedContentType }), cb);
       },
       (err) => cb(err)
     );

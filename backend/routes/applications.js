@@ -13,7 +13,7 @@ const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
 const DEADLINE_CONFIG = require("../config/deadlineConfig");
 const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured, getSignedUrl } = require("../config/s3Config");
 const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
-const { extensionOf, resolveFamily } = require("../utils/fileSignature");
+const { extensionOf, resolveFamily, isFamilyAllowedForField, fieldRejectionMessage } = require("../utils/fileSignature");
 const { withSignatureCheck, uploadRejected } = require("../utils/signatureStorage");
 const { normalizePhone } = require("../utils/phone");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
@@ -55,7 +55,8 @@ if (isS3Configured()) {
   storage = multerS3({
     s3: s3Client,
     bucket: S3_CONFIG.bucketName,
-    contentType: multerS3.AUTO_CONTENT_TYPE,
+    // Stored Content-Type comes from the bytes withSignatureCheck verified, not from sniffing or the client.
+    contentType: (req, file, cb) => cb(null, file.detectedContentType),
     acl: 'private',
     serverSideEncryption: 'AES256',
     cacheControl: 'max-age=31536000',
@@ -87,14 +88,18 @@ if (isS3Configured()) {
 
 upload = multer({
   storage: withSignatureCheck(storage),
-  limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize },
+  limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize, files: 3 },
   // Here we only need to know what kind of file this claims to be: the extension decides, or the client
   // MIME type when there is no usable extension. withSignatureCheck then checks the actual bytes.
   fileFilter: (req, file, cb) => {
     const name = decodeUploadName(file.originalname);
     const ext = extensionOf(name);
-    if (!resolveFamily(name, file.mimetype)) {
-      return cb(uploadRejected(`❌ File type ${ext || "(none)"} is not allowed. Please upload a PDF, Word document, or image (JPG, PNG, GIF, WebP).`), false);
+    const family = resolveFamily(name, file.mimetype);
+    if (!family) {
+      return cb(uploadRejected(`❌ File type ${ext || "(none)"} is not allowed. Please upload a PDF, Word document, or image (JPG, PNG, WebP).`), false);
+    }
+    if (!isFamilyAllowedForField(file.fieldname, family)) {
+      return cb(uploadRejected(fieldRejectionMessage(file.fieldname) || "❌ That file can't be uploaded here."), false);
     }
     cb(null, true);
   }
@@ -213,6 +218,18 @@ const handleUploadError = (error, req, res, next) => {
 
   if (error.code === 'UPLOAD_REJECTED' || (error.message && error.message.includes('File type'))) {
     return res.status(400).json({ error: error.message });
+  }
+
+  if (error.code === 'LIMIT_FILE_COUNT') {
+    return res.status(400).json({
+      error: "❌ Too many files. Upload at most three: a resume, a transcript and a profile picture."
+    });
+  }
+
+  if (error.code === 'LIMIT_UNEXPECTED_FILE') {
+    return res.status(400).json({
+      error: "❌ Unexpected file. Upload one resume, one transcript and one profile picture only."
+    });
   }
 
   if (error.name === 'MulterError') {

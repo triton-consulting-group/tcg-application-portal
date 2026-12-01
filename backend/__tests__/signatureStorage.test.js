@@ -165,3 +165,21 @@ test("with no usable extension the file's MIME type picks the family, and the by
   const none = await attempt("resume", "application/octet-stream", Buffer.from("%PDF-1.4 hello"));
   expect(none.err.code).toBe("UPLOAD_REJECTED");
 });
+
+test("the inner storage gets the content type found from the bytes", async () => {
+  const mk = (name, mimetype, stream) => Object.defineProperty({ originalname: name, mimetype }, "stream", { value: stream });
+  const typeFor = (name, mimetype, body) =>
+    new Promise((resolve) => {
+      const inner = makeInner();
+      const source = new PassThrough();
+      withSignatureCheck(inner)._handleFile({}, mk(name, mimetype, source), () => {});
+      source.end(body);
+      setImmediate(() => setImmediate(() => resolve(inner._handleFile.mock.calls[0] && inner._handleFile.mock.calls[0][1].detectedContentType)));
+    });
+  const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.from([8, 0, 0, 0]), Buffer.from("WEBPVP8 ")]);
+  expect(await typeFor("p.jpg", "image/jpeg", webp)).toBe("image/webp");
+  expect(await typeFor("p.pdf", "", Buffer.from("%PDF-1.4"))).toBe("application/pdf");
+  expect(await typeFor("c.doc", "", Buffer.from([0x50, 0x4b, 0x03, 0x04, 0]))).toBe(
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+});
