@@ -1,18 +1,24 @@
-const { getActiveCycle } = require("../config/cycleConfig");
+const { readActiveCycle } = require("../config/cycleConfig");
 const mongoose = require('mongoose');
 const Application = require('../models/Application');
+const { deleteApplicant } = require('../services/applicantCleanup');
 require('dotenv').config();
 
-const deleteApplication = async () => {
-  try {
-    const cycle = getActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
-    // Connect to MongoDB
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log("Connected to MongoDB");
+// Recorded as the actor in the recovery archive and audit log.
+const ACTOR = "script:deleteApplication";
 
-    // Get command line arguments
-    const args = process.argv.slice(2);
+const deleteApplication = async (args = process.argv.slice(2)) => {
+  let ownsConnection = false;
+  try {
+    // Connect to MongoDB (an already-open connection is reused, e.g. by tests)
+    if (mongoose.connection.readyState === 0) {
+      await mongoose.connect(process.env.MONGO_URI);
+      ownsConnection = true;
+    }
+    console.log("Connected to MongoDB");
+    const cycle = await readActiveCycle();
+    console.log(`Recruitment cycle: ${cycle}`);
+
     
     if (args.length === 0) {
       console.log("Usage: node deleteApplication.js <email>");
@@ -35,19 +41,21 @@ const deleteApplication = async () => {
     console.log(`📊 Status: ${application.status}`);
     
     // Delete the application
-    await Application.findOneAndDelete({ _id: application._id, cycle });
+    await deleteApplicant(String(application._id), cycle, ACTOR);
     
     console.log(`✅ Application deleted successfully for: ${email}`);
     
   } catch (error) {
     console.error("❌ Error deleting application:", error);
   } finally {
-    await mongoose.disconnect();
+    if (ownsConnection) await mongoose.disconnect();
     console.log("Disconnected from MongoDB");
   }
 };
 
+module.exports = { run: deleteApplication };
+
 // Run the script
-deleteApplication();
+if (require.main === module) deleteApplication();
 
 

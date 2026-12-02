@@ -1,18 +1,24 @@
-const { getActiveCycle } = require("../config/cycleConfig");
+const { readActiveCycle } = require("../config/cycleConfig");
 const mongoose = require('mongoose');
 const Application = require('../models/Application');
+const { deleteApplicant } = require('../services/applicantCleanup');
 require('dotenv').config();
 
-const deleteDuplicateApplications = async () => {
-  try {
-    const cycle = getActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
-    // Connect to MongoDB
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log("Connected to MongoDB");
+// Recorded as the actor in the recovery archive and audit log.
+const ACTOR = "script:deleteDuplicateApplications";
 
-    // Get command line arguments
-    const args = process.argv.slice(2);
+const deleteDuplicateApplications = async (args = process.argv.slice(2)) => {
+  let ownsConnection = false;
+  try {
+    // Connect to MongoDB (an already-open connection is reused, e.g. by tests)
+    if (mongoose.connection.readyState === 0) {
+      await mongoose.connect(process.env.MONGO_URI);
+      ownsConnection = true;
+    }
+    console.log("Connected to MongoDB");
+    const cycle = await readActiveCycle();
+    console.log(`Recruitment cycle: ${cycle}`);
+
     const isDryRun = args.includes('--dry-run') || args.includes('-d');
     const forceMode = args.includes('--force') || args.includes('-f');
     
@@ -107,7 +113,7 @@ const deleteDuplicateApplications = async () => {
       for (const appToDelete of appsToDelete) {
         console.log(`   🗑️  Deleting: ${appToDelete.fullName} (${appToDelete.createdAt.toISOString().split('T')[0]})`);
         
-        await Application.findOneAndDelete({ _id: appToDelete._id, cycle });
+        await deleteApplicant(String(appToDelete._id), cycle, ACTOR);
         deletedCount++;
       }
       
@@ -139,7 +145,7 @@ const deleteDuplicateApplications = async () => {
   } catch (error) {
     console.error("❌ Error processing duplicate applications:", error);
   } finally {
-    await mongoose.disconnect();
+    if (ownsConnection) await mongoose.disconnect();
     console.log("\nDisconnected from MongoDB");
   }
 };
@@ -171,5 +177,7 @@ if (args.includes('--help') || args.includes('-h')) {
   process.exit(0);
 }
 
+module.exports = { run: deleteDuplicateApplications };
+
 // Run the script
-deleteDuplicateApplications();
+if (require.main === module) deleteDuplicateApplications();
