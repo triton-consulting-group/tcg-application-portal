@@ -17,7 +17,7 @@ test("protected calls obtain a fresh current-user token for every request", asyn
     .mockResolvedValueOnce({ Authorization: "Bearer second-user" });
   await dashboardApi.getApplications();
   await dashboardApi.checkAdmin("second@local.test");
-  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/api\/applications\/all$/), {
+  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/api\/applications\/summaries$/), {
     headers: { Authorization: "Bearer first-user" },
   });
   expect(axios.post).toHaveBeenCalledWith(expect.stringMatching(/\/api\/admin\/check$/), {
@@ -31,6 +31,14 @@ test("missing authentication rejects before any protected HTTP request", async (
   getAdminAuthHeaders.mockRejectedValue(error);
   await expect(dashboardApi.updateApplication("123", { status: "Accepted" })).rejects.toBe(error);
   expect(axios.put).not.toHaveBeenCalled();
+});
+
+test("detail requests include the current token and cancellation signal", async () => {
+  const controller = new AbortController();
+  await dashboardApi.getApplication("abc", controller.signal);
+  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/applications\/abc$/), {
+    headers: { Authorization: "Bearer current-token" }, signal: controller.signal
+  });
 });
 
 test("case-night configuration remains public", async () => {

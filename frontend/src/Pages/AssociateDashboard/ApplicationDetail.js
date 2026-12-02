@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import API_BASE_URL from "../../config/api";
 import { getAdminAuthHeaders } from "../../config/adminAuth";
@@ -6,11 +6,13 @@ import { formatPhone } from "../../utils/applications";
 import { ROUND_LABELS, roundForStatus } from ".././ApplicationComponents/ProgressBoard";
 import EmailSentBadge from "./EmailSentBadge";
 import { ENABLE_INLINE_STATUS_IN_MODAL } from "./constants";
-import { getFileUrl } from "./api";
+import dashboardApi, { getFileUrl } from "./api";
 
 const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange, onPhoneChange, onDeleted, onGraded }) => {
   const [comments, setComments] = useState(application.comments || []);
   const canEditApplications = adminInfo?.role === "super_admin" || !!adminInfo?.permissions?.canEditApplications;
+  const commentsRef = useRef(application.comments || []);
+  const [savingStatus, setSavingStatus] = useState(false);
   const [deletingCommentIds, setDeletingCommentIds] = useState([]);
   const canDeleteComments = adminInfo?.role === "super_admin" || !!adminInfo?.permissions?.canDeleteComments;
   const [isDeleting, setIsDeleting] = useState(false);
@@ -19,8 +21,10 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
   // Runs one change on both copies of the comments: this modal's list and the parent's
   // application list (which the kanban badges read). `updater` maps old comments -> new comments.
   const applyCommentsUpdate = (updater) => {
-    setComments(updater);
-    onCommentsChange?.(application._id, updater);
+    const next = updater(commentsRef.current);
+    commentsRef.current = next;
+    setComments(next);
+    onCommentsChange?.(application._id, updater, next.length);
   };
   // Local, optimistic status so the modal updates immediately when admin changes status.
   const [localStatus, setLocalStatus] = useState(application.status || "Under Review");
@@ -222,15 +226,15 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
               {ENABLE_INLINE_STATUS_IN_MODAL ? (
                 <select
                   value={localStatus}
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const newStatus = e.target.value;
+                    setSavingStatus(true);
                     setLocalStatus(newStatus);
-                    // Call parent's updateStatus handler (already does permission check & API call)
-                    if (typeof updateStatus === "function") {
-                      updateStatus(application._id, newStatus);
-                    }
+                    try {
+                      if (!await updateStatus(application._id, newStatus)) setLocalStatus(application.status);
+                    } finally { setSavingStatus(false); }
                   }}
-                  disabled={!(adminInfo?.role === "super_admin" || adminInfo?.permissions?.canChangeStatus)}
+                  disabled={savingStatus || !(adminInfo?.role === "super_admin" || adminInfo?.permissions?.canChangeStatus)}
                   style={{
                     marginLeft: "8px",
                     padding: "4px 8px",

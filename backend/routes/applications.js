@@ -9,6 +9,7 @@ const { getActiveCycle, selectCycle } = require("../config/cycleConfig");
 const CaseGroupAssignment = require("../models/CaseGroupAssignment");
 const CaseGroupEditLog = require("../models/CaseGroupEditLog");
 const DeletedApplication = require("../models/DeletedApplication");
+const { summaryPipeline } = require("../services/applicationSummary");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
 const { checkAdminPermission, requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, requireSuperAdmin, getVerifiedEmail } = require("../middleware/adminPermissions");
@@ -416,6 +417,11 @@ router.get("/deadline-status", (req, res) => {
     console.error("Error checking deadline status:", error);
     res.status(500).json({ error: "Failed to check deadline status." });
   }
+});
+
+// Cycle-scoped lightweight dashboard summaries.
+router.get("/summaries", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res, next) => {
+  try { addNoStore(res); res.json(await Application.aggregate(summaryPipeline({ cycle: req.cycle }))); } catch (error) { next(error); }
 });
 
 router.get("/cycles", requireAdminAuth, generalApiLimiter, async (req, res) => {

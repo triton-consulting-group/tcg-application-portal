@@ -6,6 +6,9 @@ import { auth, provider, getSignInErrorMessage } from "./Home/firebaseConfig";
 import API_BASE_URL from "../config/api";
 import { getAdminAuthHeaders } from "../config/adminAuth";
 import { replaceApplication } from "../utils/applications";
+import dashboardApi from "./AssociateDashboard/api";
+import { replaceSummary, toApplicationSummary } from "./AssociateDashboard/summary";
+import useApplicationDetail from "./AssociateDashboard/useApplicationDetail";
 import { getErrorMessage } from "../utils/caseGroups";
 import BuildCaseGroupsModal from "./ApplicationComponents/BuildCaseGroupsModal";
 import ModalErrorBoundary from "./ApplicationComponents/ModalErrorBoundary";
@@ -23,13 +26,21 @@ import { ALL_STATUSES } from "./AssociateDashboard/constants";
 const AssociatePage = () => {
   const [applications, setApplications] = useState([]);
   const [selectedCycle, setSelectedCycle] = useState("");
+  const selectedCycleRef = useRef("");
   const [cycles, setCycles] = useState([]);
-  const loadSequence = useRef(0);
   const initialLink = useRef(new URLSearchParams(window.location.search));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedTab, setSelectedTab] = useState(0);
-  const [selectedApplication, setSelectedApplication] = useState(null);
+  const session = useRef(0);
+  const listVersion = useRef(0);
+  const pendingStatuses = useRef(new Set());
+  const onDetailLoaded = useCallback(application => {
+    listVersion.current++; // Older list reads must not overwrite fresh detail/mutation data.
+    setApplications(previous => replaceSummary(previous, application));
+    setLoading(false);
+  }, []);
+  const { selection, open: openDetail, close: closeDetail, replace: replaceDetail, updateComments } = useApplicationDetail(onDetailLoaded, selectedCycleRef);
   const [searchTerm, setSearchTerm] = useState("");
   const [sortConfig, setSortConfig] = useState({
     key: null,
@@ -51,45 +62,72 @@ const AssociatePage = () => {
   const [caseNightConfig, setCaseNightConfig] = useState(null);
   const [gradeVersion, setGradeVersion] = useState(0); // bumped on each saved grade so the board refreshes
 
-  const checkAdminStatus = useCallback(async (email) => {
+  const fetchApplications = useCallback(async (requestedCycle) => {
+    closeDetail(); // Refresh deliberately closes details rather than retaining a stale record.
+    const epoch = session.current;
+    const version = ++listVersion.current;
+    setLoading(true);
+    setError(null);
     try {
-      const headers = await getAdminAuthHeaders();
-      const response = await axios.post(`${API_BASE_URL}/api/admin/check`, { email }, { headers });
-      if (response.data.isAdmin) {
-        setIsAdmin(true);
-        setAdminInfo(response.data.admin);
-        localStorage.setItem("adminEmail", email);
-        fetchApplications();
-      } else {
-        setIsAdmin(false);
-        setError("Access denied. Admin privileges required.");
-        setLoading(false);
+      let cycle = requestedCycle || selectedCycleRef.current;
+      if (!cycle) {
+        const { data } = await dashboardApi.getCycles();
+        if (epoch !== session.current || version !== listVersion.current) return;
+        setCycles(data.cycles);
+        const linkedCycle = initialLink.current.get("cycle");
+        cycle = data.cycles.includes(linkedCycle) ? linkedCycle : data.activeCycle;
       }
-    } catch (error) {
-      console.error("Error checking admin status:", error);
+      const response = await dashboardApi.getApplications(cycle);
+      if (epoch !== session.current || version !== listVersion.current) return;
+      selectedCycleRef.current = cycle;
+      setSelectedCycle(cycle);
+      setApplications((response.data || []).map(toApplicationSummary));
+      const linkedId = initialLink.current.get("application");
+      if (linkedId) {
+        initialLink.current.delete("application");
+        openDetail(linkedId);
+      }
+    } catch (failure) {
+      if (epoch !== session.current || version !== listVersion.current) return;
+      setApplications([]);
+      setError("Failed to fetch applications.");
+    } finally {
+      if (epoch === session.current && version === listVersion.current) setLoading(false);
+    }
+  }, [closeDetail, openDetail]);
+
+  const checkAdminStatus = useCallback(async (email, epoch) => {
+    try {
+      const response = await dashboardApi.checkAdmin(email);
+      if (epoch !== session.current) return;
+      if (!response.data.isAdmin) throw new Error("Access denied");
+      setIsAdmin(true);
+      setAdminInfo(response.data.admin);
+      localStorage.setItem("adminEmail", email);
+      await fetchApplications();
+    } catch (failure) {
+      if (epoch !== session.current) return;
       setIsAdmin(false);
       setError("Access denied. Admin privileges required.");
       setLoading(false);
     }
-  }, []);
+  }, [fetchApplications]);
 
   useEffect(() => {
-    // Check authentication state
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
-      setError(null);
-      setIsAdmin(false);
-      if (user) {
-        setLoading(true);
-        checkAdminStatus(user.email);
-      } else {
-        setIsAdmin(false);
-        setLoading(false);
-      }
+    const epochRef = session;
+    const unsubscribe = onAuthStateChanged(auth, user => {
+      const epoch = ++epochRef.current;
+      listVersion.current++;
+      closeDetail();
+      selectedCycleRef.current = "";
+      setSelectedCycle(""); setCycles([]); setShowFinalization(false);
+      setApplications([]); setAdminInfo(null); setError(null);
+      setSelectedImage(null); setShowBuildCaseGroups(false); setShowCaseGroups(false);
+      setCurrentUser(user); setIsAdmin(false); setLoading(!!user);
+      if (user) checkAdminStatus(user.email, epoch);
     });
-
-    return () => unsubscribe();
-  }, [checkAdminStatus]);
+    return () => { epochRef.current++; closeDetail(); unsubscribe(); };
+  }, [checkAdminStatus, closeDetail]);
 
   const handleAssociateSignIn = async () => {
     if (isSigningIn) return;
@@ -118,38 +156,11 @@ const AssociatePage = () => {
     fetchCaseNightConfig();
   }, []);
 
-  const fetchApplications = async (cycle) => {
-    const sequence = ++loadSequence.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const headers = await getAdminAuthHeaders();
-      if (!cycle) {
-        const { data } = await axios.get(`${API_BASE_URL}/api/applications/cycles`, { headers });
-        if (sequence !== loadSequence.current) return;
-        setCycles(data.cycles);
-        const linkedCycle = initialLink.current.get("cycle");
-        cycle = data.cycles.includes(linkedCycle) ? linkedCycle : data.activeCycle;
-      }
-      const response = await axios.get(`${API_BASE_URL}/api/applications/all`, { headers, params: { cycle } });
-      if (sequence !== loadSequence.current) return;
-      setSelectedCycle(cycle);
-      setApplications(response.data || []);
-      const requestedId = initialLink.current.get("application");
-      if (requestedId) {
-        const linkedApplication = response.data.find(app => app._id === requestedId);
-        if (linkedApplication) setSelectedApplication(linkedApplication);
-        initialLink.current.delete("application");
-      }
-    } catch (error) {
-      if (sequence === loadSequence.current) setError("Failed to fetch applications.");
-    } finally {
-      if (sequence === loadSequence.current) setLoading(false);
-    }
-  };
-
   const changeCycle = (cycle) => {
-    setSelectedApplication(null);
+    session.current++;
+    closeDetail();
+    selectedCycleRef.current = cycle;
+    setSelectedCycle(cycle);
     setSelectedImage(null);
     setShowBuildCaseGroups(false);
     setShowCaseGroups(false);
@@ -239,7 +250,7 @@ const AssociatePage = () => {
     try {
       const headers = await getAdminAuthHeaders();
       const response = await axios.get(`${API_BASE_URL}/api/applications/export-by-status`, {
-        params: { statuses: ALL_STATUSES.join(',') },
+        params: { statuses: ALL_STATUSES.join(','), cycle: selectedCycle },
         responseType: 'blob',
         headers
       });
@@ -263,92 +274,62 @@ const AssociatePage = () => {
     }
   };
 
-  const updateStatus = (applicationId, newStatus, notes = "") => {
-    // Debug: Log admin permissions
-    console.log("🔍 Admin info:", adminInfo);
-    console.log("🔍 Admin role:", adminInfo?.role);
-    console.log("🔍 Admin permissions:", adminInfo?.permissions);
-    console.log("🔍 Can change status:", adminInfo?.permissions?.canChangeStatus);
-
-    // Check if admin has permission to change status
-    // Super admins always have permission, regular admins need explicit permission
-    const hasPermission = adminInfo?.role === "super_admin" || adminInfo?.permissions?.canChangeStatus;
-
-    if (!hasPermission) {
+  const updateStatus = async (applicationId, newStatus, notes = "") => {
+    if (!(adminInfo?.role === "super_admin" || adminInfo?.permissions?.canChangeStatus)) {
       alert("❌ You don't have permission to change application status.");
-      return;
+      return false;
     }
-
-    getAdminAuthHeaders()
-      .then((authHeaders) =>
-        axios
-          .put(`${API_BASE_URL}/api/applications/${applicationId}`, {
-            status: newStatus,
-            notes: notes
-          }, {
-            headers: authHeaders,
-            params: { cycle: selectedCycle }
-          })
-      )
-      .then((response) => {
-        // The PUT returns the updated application; merge just that one instead of
-        // re-downloading every application (~3 MB at 700 applicants) on each change
-        setApplications((prev) => replaceApplication(prev, response.data));
-        console.log(`✅ Successfully updated application ${applicationId} status to ${newStatus}`);
-      })
-      .catch((error) => {
-        console.error("❌ Error updating status:", error);
-        if (error.response?.data?.error) {
-          alert(`❌ Failed to update status: ${error.response.data.error}`);
-        } else {
-          alert("❌ Failed to update application status. Please try again.");
-        }
-      });
+    if (pendingStatuses.current.has(applicationId)) return false;
+    pendingStatuses.current.add(applicationId);
+    const epoch = session.current;
+    try {
+      const { data } = await dashboardApi.updateApplication(applicationId, { status: newStatus, notes }, selectedCycle);
+      if (epoch !== session.current) return false;
+      listVersion.current++;
+      setLoading(false);
+      // Only status fields belong to this write. A concurrent comment must not be lost.
+      setApplications(previous => previous.map(app => app._id === applicationId
+        ? { ...app, status: data.status, updatedAt: data.updatedAt } : app));
+      replaceDetail(data);
+      return true;
+    } catch (failure) {
+      if (epoch === session.current) alert(failure.response?.data?.error
+        ? `❌ Failed to update status: ${failure.response.data.error}`
+        : "❌ Failed to update application status. Please try again.");
+      return false;
+    } finally { pendingStatuses.current.delete(applicationId); }
   };
 
-  // Keeps the list (kanban badges) and the open modal's application in sync when comments
-  // are added or deleted. `updater` maps the previous comments array to the next one.
-  const handleCommentsChange = (applicationId, updater) => {
-    const withComments = (app) => ({ ...app, comments: updater(app.comments || []) });
-    setApplications((prev) => prev.map((app) => (app._id === applicationId ? withComments(app) : app)));
-    setSelectedApplication((prev) => (prev && prev._id === applicationId ? withComments(prev) : prev));
+  // Capture the signed-in session so a late comment callback cannot repopulate
+  // state after account switching. The detail hook derives the badge count.
+  const commentEpoch = session.current;
+  const commentView = selection?.viewId;
+  const handleCommentsChange = (applicationId, updater, commentCount) => {
+    if (commentEpoch !== session.current) return;
+    if (!updateComments(applicationId, updater, commentView)) return;
+    listVersion.current++;
+    setLoading(false);
+    setApplications(previous => previous.map(app => app._id === applicationId ? { ...app, commentCount } : app));
   };
 
   // Keeps the list and the open modal in sync after an admin corrects a phone number
   const handlePhoneChange = (applicationId, phoneNumber) => {
+    if (commentEpoch !== session.current) return;
     setApplications((prev) => replaceApplication(prev, { _id: applicationId, phoneNumber }));
-    setSelectedApplication((prev) => (prev && prev._id === applicationId ? { ...prev, phoneNumber } : prev));
+    replaceDetail({ _id: applicationId, phoneNumber });
   };
 
   // Removes a deleted application from the list and closes its popup
   const handleApplicationDeleted = (applicationId) => {
+    if (commentEpoch !== session.current) return;
+    listVersion.current++;
     setApplications((prev) => prev.filter((app) => app._id !== applicationId));
-    setSelectedApplication(null);
+    closeDetail();
   };
 
   // The progress board only has ids. Fetch the applicant fresh: this page's copy can be hours old,
   // and a stale status would show grade buttons for the wrong round.
-  const latestOpenRequest = useRef(null);
-  const openApplicantById = async (applicationId) => {
-    latestOpenRequest.current = applicationId;
-    let application;
-    try {
-      const headers = await getAdminAuthHeaders();
-      application = (await axios.get(`${API_BASE_URL}/api/applications/${applicationId}`, { headers })).data;
-    } catch (error) {
-      console.error("Error loading applicant:", error);
-      // Fall back to this page's copy; the server still refuses a grade for the wrong round
-      application = applications.find((app) => app._id === applicationId);
-      if (!application) {
-        if (latestOpenRequest.current === applicationId) {
-          alert(error.response?.data?.error || "Failed to load this applicant. Please try again.");
-        }
-        return;
-      }
-    }
-    // A slower earlier click must not replace the applicant clicked last
-    if (latestOpenRequest.current === applicationId) setSelectedApplication(application);
-  };
+  const openApplicantById = openDetail;
 
   if (loading) return <p>Loading applications...</p>;
   if (!isAdmin) {
@@ -529,12 +510,12 @@ const AssociatePage = () => {
         {selectedTab === 0 ? (
           <TableView
             applications={currentApplications}
-            setSelectedApplication={setSelectedApplication}
+            setSelectedApplication={application => openDetail(application._id)}
             requestSort={requestSort}
             sortConfig={sortConfig}
             updateStatus={updateStatus}
             setSearchTerm={setSearchTerm}
-            setSelectedImage={setSelectedImage}
+            setSelectedImage={image => { if (commentEpoch === session.current) setSelectedImage(image); }}
             currentPage={currentPage}
             totalPages={totalPages}
             totalApplications={filteredApplications.length}
@@ -546,22 +527,23 @@ const AssociatePage = () => {
           <PhasesView
             cycle={selectedCycle}
             applications={applications}
-            setSelectedApplication={setSelectedApplication}
-            setApplications={setApplications}
+            setSelectedApplication={application => openDetail(application._id)}
+            updateStatus={updateStatus}
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
             adminInfo={adminInfo}
           />
         ) : (
-          <ProgressBoard onOpenApplicant={openApplicantById} reloadSignal={gradeVersion} />
+          <ProgressBoard key={selectedCycle} cycle={selectedCycle} onOpenApplicant={openApplicantById} reloadSignal={gradeVersion} />
         )}
       </div>
 
-      {selectedApplication && (
+      {selection && (selection.application ? (
         <ApplicationDetail
-          application={selectedApplication}
+          key={selection.id}
+          application={selection.application}
+          onClose={closeDetail}
           cycle={selectedCycle}
-          onClose={() => setSelectedApplication(null)}
           updateStatus={updateStatus}
           onCommentsChange={handleCommentsChange}
           onPhoneChange={handlePhoneChange}
@@ -570,7 +552,17 @@ const AssociatePage = () => {
           caseNightConfig={caseNightConfig}
           adminInfo={adminInfo}
         />
-      )}
+      ) : (
+        <div className="modal-overlay">
+          <div className="modal-content" role="dialog" aria-modal="true" aria-label="Application details">
+            <button className="close-button" aria-label="Close application" onClick={closeDetail}>×</button>
+            {selection.loading ? <p role="status">Loading application…</p> : <>
+              <p role="alert">{selection.error}</p>
+              <button className="view-button" onClick={() => openDetail(selection.id)}>Retry</button>
+            </>}
+          </div>
+        </div>
+      ))}
 
       {selectedImage && (
         <ImageModal

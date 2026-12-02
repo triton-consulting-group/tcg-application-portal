@@ -1,8 +1,9 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import axios from "axios";
 import { onAuthStateChanged } from "firebase/auth";
 import AssociatePage from "./AssociatePage";
+import { toApplicationSummary } from "./AssociateDashboard/summary";
 
 jest.mock("axios", () => ({ __esModule: true, default: {
   get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn(),
@@ -32,7 +33,9 @@ beforeEach(() => {
     return jest.fn();
   });
   axios.get.mockImplementation(async (url) => {
-    if (url.endsWith("/applications/all")) return { data: applications };
+    if (url.endsWith("/applications/summaries")) return { data: applications.map(toApplicationSummary) };
+    const match = url.match(/\/applications\/(\d+)$/);
+    if (match) return { data: applications.find(app => app._id === match[1]) };
     if (url.includes("/file-url/")) return { data: { url: "https://example.test/signed-file" } };
     if (url.includes("export")) return { data: "name,status\nApplicant,Under Review" };
     return { data: { slots: { "1": "Friday evening" } } };
@@ -69,7 +72,7 @@ test("authentication still gates the dashboard and protects application requests
   render(<AssociatePage />);
   expect(await screen.findByText("Access denied. Admin privileges required.")).toBeInTheDocument();
   expect(axios.post).not.toHaveBeenCalled();
-  expect(axios.get.mock.calls.some(([url]) => url.endsWith("/applications/all"))).toBe(false);
+  expect(axios.get.mock.calls.some(([url]) => url.endsWith("/applications/summaries"))).toBe(false);
 });
 
 test("table pagination and search retain their results and reset to page one", async () => {
@@ -82,14 +85,14 @@ test("table pagination and search retain their results and reset to page one", a
   fireEvent.change(screen.getByPlaceholderText("Search by name, major, or email..."), { target: { value: "applicant1@" } });
   expect(screen.getByText("Applicant 1")).toBeInTheDocument();
   expect(screen.getByText("Showing 1 to 1 of 1 applications")).toBeInTheDocument();
-  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/applications\/all$/), { headers });
+  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/applications\/summaries$/), { headers });
 });
 
 test("details open and close, use slot labels, and update status through the parent", async () => {
   applications = [applicant(1, { caseNightPreferences: ["1"] })];
   await openDashboard();
   fireEvent.click(screen.getByRole("button", { name: "View Application" }));
-  expect(screen.getByRole("heading", { name: "Applicant 1's Application" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Applicant 1's Application" })).toBeInTheDocument();
   expect(screen.getByText("Friday evening")).toBeInTheDocument();
   const modal = screen.getByRole("heading", { name: "Applicant 1's Application" }).closest(".modal-content");
   fireEvent.change(within(modal).getByRole("combobox"), { target: { value: "Accepted" } });
@@ -113,7 +116,7 @@ test("adding and deleting comments keeps the phase badge and details in sync", a
   await openDashboard();
   fireEvent.click(screen.getByRole("button", { name: "Application Phases" }));
   fireEvent.click(screen.getByRole("button", { name: "View", exact: true }));
-  fireEvent.change(screen.getByPlaceholderText("Add a comment about this applicant..."), { target: { value: "Strong candidate" } });
+  fireEvent.change(await screen.findByPlaceholderText("Add a comment about this applicant..."), { target: { value: "Strong candidate" } });
   fireEvent.click(screen.getByRole("button", { name: "Add Comment" }));
   expect(await screen.findByText("Strong candidate")).toBeInTheDocument();
   expect(await screen.findByLabelText("Has 1 admin comment(s)")).toBeInTheDocument();
@@ -178,7 +181,7 @@ test("read-only reviewers cannot edit statuses, add/delete comments, or drag car
   await openDashboard();
   expect(screen.getByRole("combobox")).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "View Application" }));
-  expect(screen.getByRole("button", { name: "No Permission" })).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "No Permission" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: /Delete comment/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "×" }));
   fireEvent.click(screen.getByRole("button", { name: "Application Phases" }));
@@ -194,4 +197,64 @@ test("failed status changes preserve the table and show the server error", async
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Accepted" } });
   await waitFor(() => expect(window.alert).toHaveBeenCalledWith("❌ Failed to update status: Status update denied"));
   expect(screen.getByRole("combobox")).toHaveValue("Under Review");
+});
+
+test("initial load uses summaries only and opens just the chosen full record", async () => {
+  await openDashboard();
+  const detailCalls = () => axios.get.mock.calls.filter(([url]) => /\/applications\/\d+$/.test(url));
+  expect(detailCalls()).toHaveLength(0);
+  expect(axios.get.mock.calls.some(([url]) => url.endsWith("/applications/all"))).toBe(false);
+  fireEvent.click(screen.getAllByRole("button", { name: "View Application" })[1]);
+  await screen.findByRole("heading", { name: "Applicant 2's Application" });
+  expect(detailCalls()).toHaveLength(1);
+  expect(detailCalls()[0][0]).toMatch(/\/applications\/2$/);
+});
+
+test("signing out while detail loads prevents a late response from exposing it", async () => {
+  let authCallback, resolveDetail;
+  onAuthStateChanged.mockImplementation((_auth, callback) => { authCallback = callback; callback({ email: "reviewer@local.test" }); return jest.fn(); });
+  await openDashboard();
+  axios.get.mockImplementation(url => /\/applications\/1$/.test(url) ? new Promise(resolve => { resolveDetail = resolve; }) : Promise.resolve({ data: [] }));
+  fireEvent.click(screen.getAllByRole("button", { name: "View Application" })[0]);
+  await screen.findByText("Loading application…");
+  await waitFor(() => expect(resolveDetail).toBeDefined());
+  act(() => authCallback(null));
+  await act(async () => resolveDetail({ data: applications[0] }));
+  expect(screen.getByText("Access denied. Admin privileges required.")).toBeInTheDocument();
+  expect(screen.queryByText("Applicant 1")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Applicant 1's Application" })).not.toBeInTheDocument();
+});
+
+test("signing out while summaries load prevents stale list repopulation", async () => {
+  let authCallback, resolveList;
+  onAuthStateChanged.mockImplementation((_auth, callback) => { authCallback = callback; callback({ email: "reviewer@local.test" }); return jest.fn(); });
+  axios.get.mockImplementation(url => url.endsWith("/summaries") ? new Promise(resolve => { resolveList = resolve; }) : Promise.resolve({ data: { slots: {} } }));
+  render(<AssociatePage />);
+  await waitFor(() => expect(resolveList).toBeDefined());
+  act(() => authCallback(null));
+  await act(async () => resolveList({ data: applications.map(toApplicationSummary) }));
+  expect(screen.getByText("Access denied. Admin privileges required.")).toBeInTheDocument();
+  expect(screen.queryByText("Applicant 1")).not.toBeInTheDocument();
+});
+
+test("refresh closes detail and obtains a new summary list", async () => {
+  await openDashboard();
+  fireEvent.click(screen.getAllByRole("button", { name: "View Application" })[0]);
+  await screen.findByRole("heading", { name: "Applicant 1's Application" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Data" }));
+  await screen.findByRole("heading", { name: "Triton Consulting Group - Associate Portal" });
+  expect(screen.queryByRole("heading", { name: "Applicant 1's Application" })).not.toBeInTheDocument();
+  expect(axios.get.mock.calls.filter(([url]) => url.endsWith("/summaries"))).toHaveLength(2);
+});
+
+test("failed inline detail status changes restore the previous status", async () => {
+  applications = [applicant(1)];
+  axios.put.mockRejectedValue({ response: { data: { error: "Denied" } } });
+  await openDashboard();
+  fireEvent.click(screen.getByRole("button", { name: "View Application" }));
+  const title = await screen.findByRole("heading", { name: "Applicant 1's Application" });
+  const input = within(title.closest(".modal-content")).getByRole("combobox");
+  fireEvent.change(input, { target: { value: "Accepted" } });
+  await waitFor(() => expect(window.alert).toHaveBeenCalledWith("❌ Failed to update status: Denied"));
+  await waitFor(() => expect(input).toHaveValue("Under Review"));
 });
