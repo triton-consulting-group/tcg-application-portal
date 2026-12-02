@@ -239,7 +239,9 @@ const ApplicationViewEdit = () => {
       
       // Add all form fields to FormData
       Object.keys(formData).forEach(key => {
-        if (formData[key] && key !== 'resumeUrl' && key !== 'transcriptUrl' && key !== 'imageUrl' && key !== 'additionalFilesUrl') {
+        const isUrlKey = key === 'resumeUrl' || key === 'transcriptUrl' || key === 'imageUrl' || key === 'additionalFilesUrl';
+        // Empty strings are sent so a cleared optional field can be saved; undefined/null stay out
+        if (!isUrlKey && (formData[key] || formData[key] === '')) {
           formDataToSubmit.append(key, formData[key]);
         }
       });

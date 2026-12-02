@@ -102,7 +102,8 @@ const AssociatePage = () => {
       if (!response.data.isAdmin) throw new Error("Access denied");
       setIsAdmin(true);
       setAdminInfo(response.data.admin);
-      localStorage.setItem("adminEmail", email);
+      // Clear the value older versions stored; nothing reads it
+      localStorage.removeItem("adminEmail");
       await fetchApplications();
     } catch (failure) {
       if (epoch !== session.current) return;

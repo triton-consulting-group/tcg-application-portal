@@ -112,3 +112,25 @@ test("a failed page load shows the server's reason", async () => {
   // The error box adds its own "❌ " in front of the message
   expect(await screen.findByText(/You can only access your own application\./)).toBeInTheDocument();
 });
+
+test("clearing an optional text field saves it as an empty string and never sends file URL keys", async () => {
+  mockLoad(async () => ({
+    data: { ...application, additionalInfo: "old text", resume: "uploads/r.pdf", resumeUrl: "https://signed/r.pdf" }
+  }));
+  axios.put.mockResolvedValue({ status: 200, data: {} });
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Application" }));
+  const field = document.querySelector('textarea[name="additionalInfo"]');
+  fireEvent.change(field, { target: { name: "additionalInfo", value: "" } });
+  fireEvent.submit(screen.getByRole("button", { name: "Update Application" }).closest("form"));
+
+  await waitFor(() => expect(axios.put).toHaveBeenCalled());
+  const body = axios.put.mock.calls[0][1];
+  expect(body.get("additionalInfo")).toBe("");
+  expect(body.get("fullName")).toBe("Ada Applicant");
+  expect(body.has("resumeUrl")).toBe(false);
+  expect(body.has("transcriptUrl")).toBe(false);
+  expect(body.has("imageUrl")).toBe(false);
+  expect(body.has("additionalFilesUrl")).toBe(false);
+});
+
