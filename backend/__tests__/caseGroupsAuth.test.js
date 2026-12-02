@@ -1,6 +1,12 @@
 jest.mock("../services/auditLog");
 jest.mock("../services/caseGroupStore", () => ({ listAssignments: jest.fn(), replaceAssignments: jest.fn(), getExistingStatus: jest.fn(), editAssignment: jest.fn() }));
 const { listAssignments } = require("../services/caseGroupStore");
+jest.mock("../services/portalSettings", () => ({
+  loadSettings: (req, res, next) => {
+    req.portalSettings = { window: require("../config/deadlineConfig"), caseNight: require("../config/caseNightConfig") };
+    next();
+  }
+}));
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })

@@ -45,6 +45,7 @@ app.use((req, res, next) => {
 });
 
 // Import routes
+app.use("/api/settings", require("./routes/portalSettings"));
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/applications", require("./routes/applications"));
 // Database backups start once MongoDB is connected (see docs/DATABASE_BACKUPS.md)

@@ -9,7 +9,7 @@ const { findRound, ensureRound, withRoundTransaction, httpError } = require("./r
 const { getActiveCycle, LEGACY_CYCLE } = require("../config/cycleConfig");
 const { TRACKS, makeGroupId } = require("./caseGroupBuilder");
 const { checkEditWarnings } = require("./caseGroupEdits");
-const config = require("../config/caseNightConfig");
+const defaultConfig = require("../config/caseNightConfig");
 
 const flattenGroups = (groups) => groups.flatMap((group) => group.members.map((member) => ({
   ...(member.toObject ? member.toObject() : member),
@@ -74,7 +74,7 @@ const getExistingStatus = async (cycle = getActiveCycle()) => {
   return { count: assignments.length, emailsSent: assignments.filter((a) => a.emailSent).length, handEditsSinceBuild };
 };
 
-const editAssignment = async ({ cycle, action, assignmentId, applicationId, track, slot, groupNumber, confirmWarnings, adminEmail }) => {
+const editAssignment = async ({ cycle, action, assignmentId, applicationId, track, slot, groupNumber, confirmWarnings, adminEmail, config = defaultConfig }) => {
   const round = await ensureRound(cycle);
   return withRoundTransaction(round._id, async (locked, session) => {
     const groups = await Group.find({ roundId: round._id, cycle }).session(session);

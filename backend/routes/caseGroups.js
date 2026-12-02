@@ -1,10 +1,11 @@
 const express = require("express");
+const crypto = require("crypto");
 const router = express.Router();
 const { recordAudit } = require("../services/auditLog");
 const Application = require("../models/Application");
 const { requireAdminAuth, requireSuperAdmin } = require("../middleware/adminPermissions");
 const { selectCycle } = require("../config/cycleConfig");
-const config = require("../config/caseNightConfig");
+const { loadSettings } = require("../services/portalSettings");
 const { ELIGIBLE_STATUS, buildCaseGroupPlan, planFingerprint, toAssignmentDocs } = require("../services/caseGroupBuilder");
 const { listAssignments, replaceAssignments, getExistingStatus, editAssignment } = require("../services/caseGroupStore");
 const { findRound, httpError } = require("../services/recruitmentRounds");
@@ -12,7 +13,7 @@ const { loadPreview, finalizeRound, saveEvaluation } = require("../services/roun
 
 const { schedulingBoard, saveInterviewSlots, publishSchedule } = require("../services/interviewSchedule");
 
-router.use(requireAdminAuth, selectCycle);
+router.use(requireAdminAuth, loadSettings, selectCycle);
 const handle = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (error) {
     if (!error.status) console.error("Case group request failed:", error);
@@ -21,8 +22,10 @@ const handle = (fn) => async (req, res) => {
 };
 const planFromRequest = async (req) => buildCaseGroupPlan(
   await Application.find({ cycle: req.cycle, status: ELIGIBLE_STATUS }).select("fullName email candidateType caseNightPreferences studentYear createdAt status").lean(),
-  config, { groupByYear: req.body?.groupByYear !== false }
+  req.portalSettings.caseNight, { groupByYear: req.body?.groupByYear !== false }
 );
+const previewFingerprint = (req, plan) => crypto.createHash("sha256")
+  .update(planFingerprint(plan) + JSON.stringify(req.portalSettings)).digest("hex");
 const requestedKind = (req) => {
   const kind = req.query.kind || "case-night";
   if (!["case-night", "final-interview"].includes(kind)) throw httpError(400, "Unknown round kind.");
@@ -102,18 +105,18 @@ router.post("/preview", requireSuperAdmin, handle(async (req, res) => {
   const round = await findRound(req.cycle);
   if (round?.status === "finalized") throw httpError(409, "This round is finalized.");
   const plan = await planFromRequest(req);
-  res.json({ plan, fingerprint: planFingerprint(plan), existing: await getExistingStatus(req.cycle) });
+  res.json({ plan, fingerprint: previewFingerprint(req, plan), existing: await getExistingStatus(req.cycle) });
 }));
 router.post("/build", requireSuperAdmin, handle(async (req, res) => {
   const plan = await planFromRequest(req);
-  if (!req.body.fingerprint || req.body.fingerprint !== planFingerprint(plan)) throw httpError(409, "Applicants changed since the preview. Preview again before building.");
+  if (!req.body.fingerprint || req.body.fingerprint !== previewFingerprint(req, plan)) throw httpError(409, "Applicants or settings changed since the preview. Preview again before building.");
   if (plan.summary.placed === 0) throw httpError(400, "Nobody would be placed in a group, so the current groups were left alone.");
-  const created = await replaceAssignments(toAssignmentDocs(plan, config, req.admin.email), req.admin.email, req.cycle);
+  const created = await replaceAssignments(toAssignmentDocs(plan, req.portalSettings.caseNight, req.admin.email), req.admin.email, req.cycle);
   res.json({ created, summary: plan.summary });
 }));
 const edit = (action) => handle(async (req, res) => {
   const { applicationId, track, slot, groupNumber, confirmWarnings } = req.body || {};
-  const result = await editAssignment({ cycle: req.cycle, action, assignmentId: req.params.id, applicationId, track, slot, groupNumber, confirmWarnings, adminEmail: req.admin.email });
+  const result = await editAssignment({ cycle: req.cycle, action, assignmentId: req.params.id, applicationId, track, slot, groupNumber, confirmWarnings, adminEmail: req.admin.email, config: req.portalSettings.caseNight });
   res.status(action === "add" ? 201 : 200).json(result);
 });
 router.post("/assignments", requireSuperAdmin, edit("add"));
