@@ -33,7 +33,7 @@ jobs:
     concurrency: tcg-nightly-backup
     steps:
       - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ vars.TCG_BACKUP_ROLE_ARN }}
           aws-region: ${{ vars.TCG_BACKUP_REGION }}
