@@ -24,7 +24,6 @@ const AdminSchema = new mongoose.Schema({
     canChangeStatus: { type: Boolean, default: true },
     canAddComments: { type: Boolean, default: true },
     canDeleteComments: { type: Boolean, default: true },
-    canGrade: { type: Boolean, default: false },
     canDragDrop: { type: Boolean, default: true }
   },
   isActive: { 

@@ -3,7 +3,6 @@
   "private": true,
   "description": "Local bottleneck tests for the TCG application portal (never touches production)",
   "scripts": {
-    "test:backend": "node backend-tests.js",
     "stack": "node stack.js",
     "rush": "node run.js rush",
     "rush:shared-ip": "node run.js rush --shared-ip",
@@ -14,12 +13,5 @@
   "devDependencies": {
     "firebase-tools": "^15.37.0",
     "mongodb-memory-server": "^10.1.4"
-  },
-  "overrides": {
-    "glob@>=9": "^14.0.6",
-    "minimatch@>=7": "^11.0.10",
-    "tar": "^8.0.2",
-    "uuid@>=7 <11.1.1": "^11.1.1",
-    "@opentelemetry/core": "^2.8.0"
   }
 }

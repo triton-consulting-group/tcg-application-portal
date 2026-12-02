@@ -1,12 +1,9 @@
-const { getActiveCycle } = require("../config/cycleConfig");
 const mongoose = require('mongoose');
 const Application = require('../models/Application');
 require('dotenv').config();
 
 const deleteApplication = async () => {
   try {
-    const cycle = getActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
     // Connect to MongoDB
     await mongoose.connect(process.env.MONGO_URI);
     console.log("Connected to MongoDB");
@@ -23,7 +20,7 @@ const deleteApplication = async () => {
     const email = args[0];
     
     // Find application by email
-    const application = await Application.findOne({ cycle, email: email.trim().toLowerCase() });
+    const application = await Application.findOne({ email: email });
     
     if (!application) {
       console.log(`❌ No application found for email: ${email}`);
@@ -35,7 +32,7 @@ const deleteApplication = async () => {
     console.log(`📊 Status: ${application.status}`);
     
     // Delete the application
-    await Application.findOneAndDelete({ _id: application._id, cycle });
+    await Application.findByIdAndDelete(application._id);
     
     console.log(`✅ Application deleted successfully for: ${email}`);
     

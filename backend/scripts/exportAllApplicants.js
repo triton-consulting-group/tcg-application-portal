@@ -1,4 +1,3 @@
-const { readActiveCycle } = require("../config/cycleConfig");
 const mongoose = require("mongoose");
 const Application = require("../models/Application");
 const fs = require("fs");
@@ -9,12 +8,10 @@ const exportAllApplicants = async () => {
   try {
     // Connect to MongoDB
     await mongoose.connect(process.env.MONGO_URI);
-    const cycle = await readActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
     console.log("Connected to MongoDB");
 
     // Get all applications
-    const applications = await Application.find({ cycle })
+    const applications = await Application.find()
       .sort({ createdAt: -1 }); // Most recent first
 
     console.log(`\n📊 Found ${applications.length} applications in database`);
@@ -64,7 +61,7 @@ const exportAllApplicants = async () => {
 
     // Generate filename with timestamp
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').split('T')[0];
-    const filename = `all-applicants-${cycle}-${timestamp}.csv`;
+    const filename = `all-applicants-${timestamp}.csv`;
     const filepath = path.join(exportsDir, filename);
 
     // Write CSV file
@@ -75,7 +72,6 @@ const exportAllApplicants = async () => {
     console.log(`\n📈 Export Summary:`);
     
     const statusSummary = await Application.aggregate([
-      { $match: { cycle } },
       {
         $group: {
           _id: "$status",
@@ -93,7 +89,6 @@ const exportAllApplicants = async () => {
     });
 
     const candidateTypeSummary = await Application.aggregate([
-      { $match: { cycle } },
       {
         $group: {
           _id: "$candidateType",

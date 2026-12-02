@@ -13,7 +13,7 @@ How to run the portal on your own computer. Local work never needs the productio
 | Tool | Notes |
 | --- | --- |
 | Git | |
-| Node.js 22 | The server runs on Node 22 (`engines` in `package.json`, and `.nvmrc`). Run `nvm use` to switch. |
+| Node.js 22 | This guide was checked with Node 22. `package.json` still allows older versions. |
 | MongoDB Community Server | Runs the local database. See [MongoDB's install guide](https://www.mongodb.com/docs/manual/administration/install-community/). |
 
 ## 2. Get the code and packages

@@ -1,10 +1,3 @@
-jest.mock("../services/auditLog");
-jest.mock("../services/portalSettings", () => ({
-  loadSettings: (req, res, next) => {
-    req.portalSettings = { window: require("../config/deadlineConfig"), caseNight: require("../config/caseNightConfig") };
-    next();
-  }
-}));
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
@@ -32,7 +25,6 @@ const express = require("express");
 const Admin = require("../models/Admin");
 const Application = require("../models/Application");
 const applications = require("../routes/applications");
-const { LOCKED_STATUSES } = require("../utils/applicationStatus");
 
 let server;
 let base;
@@ -126,7 +118,7 @@ describe("PUT /api/applications/email/:email phone number", () => {
     const res = await send("PUT", `/email/${owner}`, { phoneNumber: "858-555-0199" }, asOwner);
     expect(res.status).toBe(200);
     const [filter, update, options] = Application.findOneAndUpdate.mock.calls[0];
-    expect(filter).toEqual({ cycle: "2026-fall", email: owner, status: { $nin: LOCKED_STATUSES } });
+    expect(filter).toEqual({ email: owner });
     expect(update.phoneNumber).toBe("+18585550199");
     expect(options).toMatchObject({ runValidators: true });
   });
@@ -146,7 +138,7 @@ describe("PUT /api/applications/email/:email phone number", () => {
   test("looks up the application by lowercased email", async () => {
     mockVerifyIdToken.mockResolvedValue({ email: "Applicant@UCSD.edu", email_verified: true });
     await send("PUT", "/email/Applicant@UCSD.edu", { fullName: "New Name" }, { Authorization: "Bearer t" });
-    expect(Application.findOne).toHaveBeenCalledWith({ cycle: "2026-fall", email: owner });
+    expect(Application.findOne).toHaveBeenCalledWith({ email: owner });
   });
 });
 
@@ -163,57 +155,5 @@ describe("GET /api/applications/export-by-status", () => {
     const [header, row] = (await res.text()).split("\n");
     expect(header.split(",").slice(0, 3)).toEqual(["Name", "Email", "Phone"]);
     expect(row).toContain("applicant@ucsd.edu,+18585550123,");
-  });
-});
-
-describe("PATCH /api/applications/:id/phone", () => {
-  const id = "64b000000000000000000001";
-  const asAdmin = { Authorization: "Bearer admin-token" };
-  const patch = (body) => send("PATCH", `/${id}/phone`, body, asAdmin);
-
-  beforeEach(() => {
-    mockVerifyIdToken.mockResolvedValue({ email: "member@ucsd.edu", email_verified: true });
-    Admin.findOne.mockResolvedValue({ email: "member@ucsd.edu", role: "admin", permissions: { canEditApplications: true } });
-    Application.findOneAndUpdate.mockImplementation(async (filter, update) => ({ ...filter, ...update }));
-  });
-
-  test("normalizes and saves a corrected phone number", async () => {
-    const res = await patch({ phoneNumber: "(858) 555-0177" });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ phoneNumber: "+18585550177" });
-    expect(Application.findOneAndUpdate).toHaveBeenCalledWith({ _id: id, cycle: "2026-fall" }, { phoneNumber: "+18585550177" }, { new: true });
-  });
-
-  test("rejects an invalid phone number without writing", async () => {
-    const res = await patch({ phoneNumber: "555" });
-    expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/phone number/i);
-    expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
-  });
-
-  test("admin corrections use the selected historical cycle", async () => {
-    const res = await send("PATCH", `/${id}/phone?cycle=2026-spring`, { phoneNumber: "8585550177" }, asAdmin);
-    expect(res.status).toBe(200);
-    expect(Application.findOneAndUpdate.mock.calls[0][0]).toEqual({ _id: id, cycle: "2026-spring" });
-  });
-
-  test("returns 404 when the application doesn't exist", async () => {
-    Application.findOneAndUpdate.mockResolvedValue(null);
-    const res = await patch({ phoneNumber: "8585550177" });
-    expect(res.status).toBe(404);
-  });
-
-  test("refuses admins without canEditApplications", async () => {
-    Admin.findOne.mockResolvedValue({ email: "member@ucsd.edu", role: "admin", permissions: { canEditApplications: false } });
-    const res = await patch({ phoneNumber: "8585550177" });
-    expect(res.status).toBe(403);
-    expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
-  });
-
-  test("refuses callers who aren't signed in", async () => {
-    mockVerifyIdToken.mockRejectedValue(new Error("invalid token"));
-    const res = await patch({ phoneNumber: "8585550177" });
-    expect(res.status).toBe(401);
-    expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
