@@ -69,13 +69,15 @@ const requireCommentPermission = checkAdminPermission('canAddComments');
 const requireDeleteCommentPermission = checkAdminPermission('canDeleteComments');
 const requireDragDropPermission =checkAdminPermission('canDragDrop');
 
-// Use after requireAdminAuth: only super admins get through
-const requireSuperAdmin = (req, res, next) => {
+// Use after requireAdminAuth: only super admins get through, others get `message`
+const superAdminOnly = (message) => (req, res, next) => {
   if (req.admin?.role !== "super_admin") {
-    return res.status(403).json({ error: "❌ Only super admins can change case groups." });
+    return res.status(403).json({ error: `❌ ${message}` });
   }
   next();
 };
+
+const requireSuperAdmin = superAdminOnly("Only super admins can change case groups.");
 
 module.exports = {
   checkAdminPermission,
@@ -85,5 +87,6 @@ module.exports = {
   requireCommentPermission,
   requireDeleteCommentPermission,
   requireDragDropPermission,
-  requireSuperAdmin
+  requireSuperAdmin,
+  superAdminOnly
 };

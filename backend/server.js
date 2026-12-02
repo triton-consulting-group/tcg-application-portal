@@ -47,6 +47,10 @@ app.use((req, res, next) => {
 // Import routes
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/applications", require("./routes/applications"));
+// Database backups start once MongoDB is connected (see docs/DATABASE_BACKUPS.md)
+require("./services/dbBackups").startBackupSchedulerOnConnect();
+// Mounted before /api/admin so the admin router never sees these paths
+app.use("/api/admin/backups", require("./routes/backups"));
 app.use("/api/admin", require("./routes/admin"));
 app.use("/api/rounds", require("./routes/roundRooms"));
 app.use("/api/case-groups", require("./routes/caseGroups"));

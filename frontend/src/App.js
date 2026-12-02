@@ -11,6 +11,7 @@ import ApplicationSubmitted from "./Pages/ApplicationComponents/ApplicationSubmi
 import ApplicationViewEdit from "./Pages/ApplicationComponents/ApplicationViewEdit";
 import AdminManagementPage from "./Pages/AdminManagementPage";
 import AdminLoginPage from "./Pages/AdminLoginPage";
+import BackupsPage from "./Pages/Backups/BackupsPage";
 
 import RoomsPage from "./Pages/Rooms/RoomsPage";
 import GroupPage from "./Pages/Rooms/GroupPage";
@@ -42,6 +43,9 @@ const App = () => {
 
           {/*Admin Management Page Route*/}
           <Route path="/admin" element={<AdminManagementPage />} />
+
+          {/*Database Backups Page Route (super admins only)*/}
+          <Route path="/admin/backups" element={<BackupsPage />} />
 
           {/*Admin Login Page Route*/}
           <Route path="/admin-login" element={<AdminLoginPage />} />
