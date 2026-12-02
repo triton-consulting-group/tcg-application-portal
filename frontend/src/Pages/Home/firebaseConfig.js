@@ -20,6 +20,8 @@ if (process.env.REACT_APP_AUTH_EMULATOR_HOST) {
   connectAuthEmulator(auth, `http://${process.env.REACT_APP_AUTH_EMULATOR_HOST}`, { disableWarnings: true });
 }
 export const provider = new GoogleAuthProvider();
+// Always show Google's account picker, so "Switch account" can't silently reuse the current account
+provider.setCustomParameters({ prompt: "select_account" });
 
 // User-facing message for a failed Google sign-in
 export const getSignInErrorMessage = (error) => {
