@@ -10,6 +10,11 @@ wording supply defaults. A database read failure returns an error, rather than
 silently reopening applications using defaults. Each request reads one snapshot.
 Saving uses a revision check; a stale editor receives 409 and must reload.
 
+The screen also saves the active cycle ID independently from its display name.
+Applicant submissions/lookups, board cycle defaults and supported build/export
+commands use that saved ID. Changing an environment fallback does not override a
+published active cycle.
+
 Application times require ISO date/time strings with an explicit offset or Z.
 The editor displays Pacific time for confirmation. Opening must precede closing.
 The window toggle retains its existing meaning: disabling it disables date gating.

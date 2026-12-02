@@ -1,6 +1,6 @@
 # Application cycles
 
-`ACTIVE_RECRUITMENT_CYCLE` selects the cycle applicants can submit, view and edit. It defaults to `2026-fall`. Use a lowercase slug such as `2027-winter`. The server ignores cycle fields supplied by applicants. An email can submit once in each cycle.
+The saved **Active cycle ID** in `/admin/settings` selects the cycle applicants can submit, view and edit. Until settings are saved, `ACTIVE_RECRUITMENT_CYCLE` supplies the default, falling back to `2026-fall`. Use a lowercase slug such as `2027-winter`. The server ignores cycle fields supplied by applicants. An email can submit once in each cycle.
 
 Admins select a cycle in the Associate Portal. Application lists, details, changes, comments and exports stay within that selection. `/api/applications/cycles` returns the active cycle and cycles with stored applications. The existing file endpoint continues to authorize ownership, including files belonging to an applicant's earlier applications.
 
@@ -19,4 +19,4 @@ Confirm the migration completes before setting a new active cycle and reopening 
 
 For rollback, stop writes and restore the database backup before deploying the old application code. Do not recreate the old email-only index after accepting applications in multiple cycles: repeat applicants legitimately have more than one record.
 
-The supported `deleteApplication.js`, `deleteDuplicateApplications.js` and `exportAllApplicants.js` maintenance commands also use `ACTIVE_RECRUITMENT_CYCLE`. Set it explicitly when operating on a historical cycle. Duplicate cleanup never groups records from different cycles.
+The build/export commands read the saved active cycle after connecting. Use the portal's cycle picker for historical exports. `deleteApplication.js` and `deleteDuplicateApplications.js` are legacy repair commands with raw database writes; do not use them for normalized recruitment data. Use confirmed super-admin deletion in the portal, or the owner-reviewed retention/recovery process. Resolve duplicate records explicitly before migration; do not automatically choose which applicant record to retain as a recruitment policy.
