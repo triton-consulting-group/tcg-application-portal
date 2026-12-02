@@ -1,8 +1,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { signInWithPopup } from "firebase/auth";
-import { auth, provider, getSignInErrorMessage } from "./Home/firebaseConfig";
-import API_BASE_URL from "../config/api";
+import { startGoogleSignIn } from "./Home/googleSignIn";
+import { getSignInErrorMessage } from "./Home/firebaseConfig";
 
 const AdminLoginPage = () => {
   const navigate = useNavigate();
@@ -14,32 +13,10 @@ const AdminLoginPage = () => {
     setError(null);
     
     try {
-      const result = await signInWithPopup(auth, provider);
-      
-      // Check if the user is an admin
-      const idToken = await result.user.getIdToken();
-      const response = await fetch(`${API_BASE_URL}/api/admin/check`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ email: result.user.email }),
-      });
-
-      const data = await response.json();
-      
-      if (data.isAdmin) {
-        // Redirect to associate page
-        navigate("/associate");
-      } else {
-        setError("Access denied. This email is not registered as an admin.");
-      }
+      const path = await startGoogleSignIn("admin");
+      if (path) navigate(path);
     } catch (error) {
-      console.error("Login error:", error);
-      setError(error.code === "auth/popup-blocked"
-        ? getSignInErrorMessage(error)
-        : "Failed to sign in. Please try again.");
+      setError(getSignInErrorMessage(error));
     } finally {
       setLoading(false);
     }

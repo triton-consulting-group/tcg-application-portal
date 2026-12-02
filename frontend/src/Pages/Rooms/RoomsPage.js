@@ -1,0 +1,13 @@
+import React from "react";
+import { useParams } from "react-router-dom";
+import { useBoardData } from "./roomApi";
+import RoundRooms from "./RoundRooms";
+import "./rooms.css";
+
+export default function RoomsPage() {
+  const { roundId } = useParams();
+  const { data, error, load } = useBoardData("/" + roundId + "/rooms");
+  return <main className="room-board"><a href="/associate">Associate portal</a>
+    {error ? <p role="alert">{error}</p> : data ? <RoundRooms key={data.round._id} data={data} reload={load} /> : <p>Loading rooms…</p>}
+  </main>;
+}

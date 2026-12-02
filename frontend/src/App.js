@@ -1,6 +1,7 @@
 import React from "react";
 import { Provider } from "./components/ui/provider";
 import Navbar from "./components/ui/Navbar";
+import GoogleRedirectReturn from "./Pages/Home/GoogleRedirectReturn";
 import Footer from "./components/ui/Footer";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 import HomePage from "./Pages/Home/Homepage";
@@ -11,10 +12,14 @@ import ApplicationViewEdit from "./Pages/ApplicationComponents/ApplicationViewEd
 import AdminManagementPage from "./Pages/AdminManagementPage";
 import AdminLoginPage from "./Pages/AdminLoginPage";
 
+import RoomsPage from "./Pages/Rooms/RoomsPage";
+import GroupPage from "./Pages/Rooms/GroupPage";
+
 const App = () => {
   return (
     <Provider> 
       <Router>
+      <GoogleRedirectReturn />
       <Navbar /> 
         <Routes>
           {/* 🏠 Home Page Route */}
@@ -26,6 +31,8 @@ const App = () => {
 
           {/* 👥 Associate Page Route */}
           <Route path="/associate" element={<AssociatePage />} />
+          <Route path="/associate/rounds/:roundId/rooms" element={<RoomsPage />} />
+          <Route path="/associate/rounds/:roundId/groups/:groupId" element={<GroupPage />} />
 
           {/*Application Submitted Page Route*/}
           <Route path="/application-submitted" element={<ApplicationSubmitted />} />

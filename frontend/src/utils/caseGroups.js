@@ -66,7 +66,7 @@ export const boardFromAssignments = (assignments, unassigned, slotKeys) => {
     if (!groups) continue;
     let group = groups.find((g) => g.groupNumber === a.groupNumber);
     if (!group) {
-      group = { groupNumber: a.groupNumber, groupId: a.groupId, members: [] };
+      group = { groupNumber: a.groupNumber, groupId: a.groupId, detailId: a.recruitmentGroupId, members: [] };
       groups.push(group);
     }
     const application = a.applicationId && typeof a.applicationId === "object" ? a.applicationId : null;

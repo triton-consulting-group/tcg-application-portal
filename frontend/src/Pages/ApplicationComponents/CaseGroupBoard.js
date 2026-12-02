@@ -74,6 +74,7 @@ const PersonChip = ({ person, from, slotLabels, mismatch, moving, matchIds, edit
 // Editable boards support picking a person (click or drag) and choosing a target:
 //   { kind: "group", slot, groupNumber } | { kind: "new", slot } | { kind: "tray" }
 const CaseGroupBoard = ({
+  roundId,
   board,
   track,
   slotLabels,
@@ -157,7 +158,9 @@ const CaseGroupBoard = ({
                   {...dropProps(target)}
                 >
                   <div style={s.cardTitle}>
-                    <span>Group {group.groupNumber}</span>
+                    {roundId && group.detailId ? <a onClick={e => e.stopPropagation()}
+                      href={'/associate/rounds/' + roundId + '/groups/' + group.detailId}>Group {group.groupNumber}</a> :
+                      <span>Group {group.groupNumber}</span>}
                     <span style={s.badge(sizeTone(group.members.length))}>{group.members.length}</span>
                   </div>
                   {group.members.map((person) => (

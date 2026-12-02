@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
-import { Flex, Box, Link, Button, Image } from "@chakra-ui/react";
-import { auth, provider, getSignInErrorMessage } from "../../Pages/Home/firebaseConfig";
-import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
+import { Link as RouterLink, useNavigate, useLocation } from "react-router-dom";
+import { Flex, Box, Link, Button, Image, Portal, useBreakpointValue } from "@chakra-ui/react";
+import { auth, getSignInErrorMessage } from "../../Pages/Home/firebaseConfig";
+import { signOut, onAuthStateChanged } from "firebase/auth";
 import axios from "axios";
+import { startGoogleSignIn } from "../../Pages/Home/googleSignIn";
 import API_BASE_URL from "../../config/api";
+import { FiMenu } from "react-icons/fi";
+import { DrawerBackdrop, DrawerBody, DrawerCloseTrigger, DrawerContent, DrawerHeader, DrawerRoot, DrawerTitle, DrawerTrigger } from "./drawer";
 import TCGLogo from "../../assets/Images/TCGLogo.png";
 
 // Registers the signed-in user and returns their role. Both calls carry the Firebase ID token;
@@ -35,7 +38,15 @@ const Navbar = () => {
   const [user, setUser] = useState(null);
   const [role, setRole] = useState("applicant");
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const isDesktop = useBreakpointValue({ base: false, md: true });
+
+  // Release the drawer's focus trap when navigating or switching to the desktop navbar.
+  useEffect(() => {
+    setIsMenuOpen(false);
+  }, [location.pathname, isDesktop]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -61,12 +72,8 @@ const Navbar = () => {
       
       setIsSigningIn(true);
       try {
-        const result = await signInWithPopup(auth, provider);
-        
-        setRole(await registerAndFetchRole(result.user));
-
-        // After successful login, navigate to their application
-        navigate(`/application/view?email=${encodeURIComponent(result.user.email)}`);
+        const path = await startGoogleSignIn("view");
+        if (path) navigate(path);
       } catch (error) {
         console.error("Error signing in:", error.message);
         // Handle cancelled popup more gracefully
@@ -84,13 +91,8 @@ const Navbar = () => {
     
     setIsSigningIn(true);
     try {
-      const result = await signInWithPopup(auth, provider);
-      setUser(result.user);
-
-      setRole(await registerAndFetchRole(result.user));
-
-      // Redirect user after login
-      navigate("/");
+      const path = await startGoogleSignIn("home");
+      if (path) navigate(path);
     } catch (error) {
       console.error("Error signing in:", error.message);
       // Handle cancelled popup more gracefully
@@ -114,21 +116,30 @@ const Navbar = () => {
     }
   };
 
-  return (
-    <Flex as="nav" align="center" justify="space-between" padding="1.5rem" bg="gray.100" color="#20354a">
-      <Box>
-        <Link as={RouterLink} to="/">
-          <Image src={TCGLogo} alt="TCG Logo" height="40px" />
-        </Link>
-      </Box>
-      <Box>
+  // The same actions render in the desktop row and in the mobile menu.
+  // In the mobile menu they stack full width, and picking one closes the menu.
+  const renderActions = (isMobile) => {
+    const mobileProps = isMobile ? { width: "100%", marginRight: 0 } : {};
+    const run = (action) => () => {
+      if (isMobile) setIsMenuOpen(false);
+      action();
+    };
+    return (
+      <>
         {user && role === "associate" && (
-          <Link as={RouterLink} to="/associate" marginRight="1.5rem" color="#20354a">
+          <Link
+            as={RouterLink}
+            to="/associate"
+            marginRight="1.5rem"
+            color="#20354a"
+            onClick={() => setIsMenuOpen(false)}
+            {...mobileProps}
+          >
             Associate View
           </Link>
         )}
         <Button 
-          onClick={handleViewApplication}
+          onClick={run(handleViewApplication)}
           marginRight="1rem"
           backgroundColor="#3182ce"
           color="white"
@@ -141,12 +152,13 @@ const Navbar = () => {
           isLoading={isSigningIn && !user}
           loadingText="Signing in..."
           disabled={isSigningIn && !user}
+          {...mobileProps}
         >
           View My Application
         </Button>
         {user ? (
           <Button 
-            onClick={handleSignOut} 
+            onClick={run(handleSignOut)}
             backgroundColor="#718096"
             color="white"
             _hover={{ backgroundColor: "#5a6268" }}
@@ -154,12 +166,13 @@ const Navbar = () => {
             padding="12px 24px"
             borderRadius="6px"
             fontSize="16px"
+            {...mobileProps}
           >
             Logout
           </Button>
         ) : (
           <Button 
-            onClick={handleSignIn} 
+            onClick={run(handleSignIn)}
             backgroundColor="#3182ce"
             color="white"
             _hover={{ backgroundColor: "#2c5282" }}
@@ -170,12 +183,45 @@ const Navbar = () => {
             isLoading={isSigningIn}
             loadingText="Signing in..."
             disabled={isSigningIn}
+            {...mobileProps}
           >
             Sign in
           </Button>
         )}
-      </Box>
-    </Flex>
+      </>
+    );
+  };
+
+  return (
+    <Box as="nav" bg="gray.100" color="#20354a">
+      <Flex align="center" justify="space-between" padding={{ base: "1rem", md: "1.5rem" }}>
+        <Box>
+          <Link as={RouterLink} to="/">
+            <Image src={TCGLogo} alt="TCG Logo" height="40px" />
+          </Link>
+        </Box>
+        <Flex display={{ base: "none", md: "flex" }} align="center">
+          {renderActions(false)}
+        </Flex>
+        <DrawerRoot open={isMenuOpen} onOpenChange={({ open }) => setIsMenuOpen(open)}
+          placement="end" lazyMount unmountOnExit>
+          <DrawerTrigger asChild>
+            <Button display={{ base: "flex", md: "none" }} aria-label="Open menu"
+              variant="ghost" color="#20354a" fontSize="24px">
+              <FiMenu />
+            </Button>
+          </DrawerTrigger>
+          <Portal><DrawerBackdrop /></Portal>
+          <DrawerContent maxWidth="min(20rem, 100vw)" aria-describedby={undefined}>
+            <DrawerHeader><DrawerTitle>Navigation</DrawerTitle></DrawerHeader>
+            <DrawerBody>
+              <Flex direction="column" gap="0.75rem">{renderActions(true)}</Flex>
+            </DrawerBody>
+            <DrawerCloseTrigger aria-label="Close menu" />
+          </DrawerContent>
+        </DrawerRoot>
+      </Flex>
+    </Box>
   );
 };
 

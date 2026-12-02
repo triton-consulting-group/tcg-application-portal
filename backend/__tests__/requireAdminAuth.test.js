@@ -103,3 +103,19 @@ test("rejects the retired shared token even if ADMIN_API_TOKEN is still set", as
   expect(res.status).toHaveBeenCalledWith(401);
   expect(next).not.toHaveBeenCalled();
 });
+
+test("only expiry confirmed by Firebase invites a refreshed retry before running a handler", async () => {
+  const expired = Object.assign(new Error("expired"), { code: "auth/id-token-expired" });
+  verifyIdToken.mockRejectedValueOnce(expired);
+  const res = { ...mockRes(), setHeader: jest.fn() };
+  const next = jest.fn();
+  await requireAdminAuth(reqWith("Bearer old"), res, next);
+  expect(res.setHeader).toHaveBeenCalledWith("WWW-Authenticate", 'Bearer error="invalid_token", error_description="expired"');
+  expect(next).not.toHaveBeenCalled();
+  expect(Admin.findOne).not.toHaveBeenCalled();
+
+  verifyIdToken.mockRejectedValueOnce(Object.assign(new Error("revoked"), { code: "auth/id-token-revoked" }));
+  res.setHeader.mockClear();
+  await requireAdminAuth(reqWith("Bearer revoked"), res, next);
+  expect(res.setHeader).not.toHaveBeenCalled();
+});

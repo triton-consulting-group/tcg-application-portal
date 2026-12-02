@@ -1,8 +1,9 @@
 const Admin = require('../models/Admin');
+const { markExpiredToken } = require('./tokenExpiry');
 const { getFirebaseAuth } = require('../config/firebaseAdmin');
 
 // Returns the verified email from the request's Firebase ID token, or null if there is none
-const getVerifiedEmail = async (req) => {
+const getVerifiedEmail = async (req, res) => {
   const header = req.headers['authorization'] || '';
   if (!header.startsWith('Bearer ')) {
     return null;
@@ -12,6 +13,7 @@ const getVerifiedEmail = async (req) => {
   try {
     decoded = await getFirebaseAuth().verifyIdToken(header.slice('Bearer '.length));
   } catch (verifyError) {
+    markExpiredToken(res, verifyError);
     return null;
   }
 
@@ -21,7 +23,7 @@ const getVerifiedEmail = async (req) => {
 // Middleware to verify the caller is an active admin (Firebase ID token)
 const requireAdminAuth = async (req, res, next) => {
   try {
-    const email = await getVerifiedEmail(req);
+    const email = await getVerifiedEmail(req, res);
     if (!email) {
       return res.status(401).json({ error: "❌ Invalid or missing authentication" });
     }

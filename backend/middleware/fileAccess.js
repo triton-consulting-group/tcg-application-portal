@@ -16,7 +16,7 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Allows active admins, or the applicant whose own application references the requested file
 const requireFileAccess = async (req, res, next) => {
   try {
-    const email = await getVerifiedEmail(req);
+    const email = await getVerifiedEmail(req, res);
     if (!email) {
       return res.status(401).json({ error: "❌ Invalid or missing authentication" });
     }

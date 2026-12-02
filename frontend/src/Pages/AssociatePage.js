@@ -1,14 +1,17 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import "./associatePage.css";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "./Home/firebaseConfig";
 import API_BASE_URL from "../config/api";
 import { getAdminAuthHeaders } from "../config/adminAuth";
-import { replaceApplication } from "../utils/applications";
+import { formatPhone, replaceApplication } from "../utils/applications";
 import { getErrorMessage } from "../utils/caseGroups";
 import BuildCaseGroupsModal from "./ApplicationComponents/BuildCaseGroupsModal";
 import ModalErrorBoundary from "./ApplicationComponents/ModalErrorBoundary";
+import ScheduleBoard from "./ApplicationComponents/ScheduleBoard";
+import RoundFinalizationModal from "./ApplicationComponents/RoundFinalizationModal";
+import RoomsLauncher from "./Rooms/RoomsLauncher";
 import CaseGroupsModal from "./ApplicationComponents/CaseGroupsModal";
 
 // Feature flag: if true, show an inline status <select> in the "View Applicant" modal
@@ -31,6 +34,10 @@ const getFileUrl = async (filePath) => {
 
 const AssociatePage = () => {
   const [applications, setApplications] = useState([]);
+  const [selectedCycle, setSelectedCycle] = useState("");
+  const [cycles, setCycles] = useState([]);
+  const loadSequence = useRef(0);
+  const initialLink = useRef(new URLSearchParams(window.location.search));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedTab, setSelectedTab] = useState(0);
@@ -49,6 +56,7 @@ const AssociatePage = () => {
   const [exporting, setExporting] = useState(false);
   const [showBuildCaseGroups, setShowBuildCaseGroups] = useState(false);
   const [showCaseGroups, setShowCaseGroups] = useState(false);
+  const [showFinalization, setShowFinalization] = useState(false);
   const [caseNightConfig, setCaseNightConfig] = useState(null);
 
   const checkAdminStatus = useCallback(async (email) => {
@@ -101,17 +109,45 @@ const AssociatePage = () => {
     fetchCaseNightConfig();
   }, []);
 
-  const fetchApplications = async () => {
+  const fetchApplications = async (cycle) => {
+    const sequence = ++loadSequence.current;
+    setLoading(true);
+    setError(null);
     try {
       const headers = await getAdminAuthHeaders();
-      const response = await axios.get(`${API_BASE_URL}/api/applications/all`, { headers });
+      if (!cycle) {
+        const { data } = await axios.get(`${API_BASE_URL}/api/applications/cycles`, { headers });
+        if (sequence !== loadSequence.current) return;
+        setCycles(data.cycles);
+        const linkedCycle = initialLink.current.get("cycle");
+        cycle = data.cycles.includes(linkedCycle) ? linkedCycle : data.activeCycle;
+      }
+      const response = await axios.get(`${API_BASE_URL}/api/applications/all`, { headers, params: { cycle } });
+      if (sequence !== loadSequence.current) return;
+      setSelectedCycle(cycle);
       setApplications(response.data || []);
-      setLoading(false);
+      const requestedId = initialLink.current.get("application");
+      if (requestedId) {
+        const linkedApplication = response.data.find(app => app._id === requestedId);
+        if (linkedApplication) setSelectedApplication(linkedApplication);
+        initialLink.current.delete("application");
+      }
     } catch (error) {
-      console.error("❌ Error fetching applications:", error);
-      setError("Failed to fetch applications.");
-      setLoading(false);
+      if (sequence === loadSequence.current) setError("Failed to fetch applications.");
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false);
     }
+  };
+
+  const changeCycle = (cycle) => {
+    setSelectedApplication(null);
+    setSelectedImage(null);
+    setShowBuildCaseGroups(false);
+    setShowCaseGroups(false);
+    setShowFinalization(false);
+    setApplications([]);
+    setCurrentPage(1);
+    fetchApplications(cycle);
   };
 
   const requestSort = (key) => {
@@ -166,6 +202,7 @@ const AssociatePage = () => {
       const headers = await getAdminAuthHeaders();
       const response = await axios.get(`${API_BASE_URL}/api/case-groups/export`, {
         responseType: 'blob',
+        params: { cycle: selectedCycle },
         headers
       });
 
@@ -211,7 +248,8 @@ const AssociatePage = () => {
             status: newStatus,
             notes: notes
           }, {
-            headers: authHeaders
+            headers: authHeaders,
+            params: { cycle: selectedCycle }
           })
       )
       .then((response) => {
@@ -238,6 +276,12 @@ const AssociatePage = () => {
     setSelectedApplication((prev) => (prev && prev._id === applicationId ? withComments(prev) : prev));
   };
 
+  // Keeps the list and the open modal in sync after an admin corrects a phone number
+  const handlePhoneChange = (applicationId, phoneNumber) => {
+    setApplications((prev) => replaceApplication(prev, { _id: applicationId, phoneNumber }));
+    setSelectedApplication((prev) => (prev && prev._id === applicationId ? { ...prev, phoneNumber } : prev));
+  };
+
   if (loading) return <p>Loading applications...</p>;
   if (error) return <p style={{ color: "red" }}>{error}</p>;
   if (!isAdmin) return <p style={{ color: "red" }}>Access denied. Admin privileges required.</p>;
@@ -251,6 +295,7 @@ const AssociatePage = () => {
             Welcome, {adminInfo?.name || currentUser?.displayName} ({adminInfo?.role || "Admin"})
           </p>
           <div style={{ display: "flex", gap: "8px", marginTop: "5px" }}>
+            <RoomsLauncher key={selectedCycle} cycle={selectedCycle} canCreate={adminInfo?.role === "super_admin"} />
             <button
               onClick={handleExportCaseGroups}
               disabled={exporting}
@@ -299,8 +344,11 @@ const AssociatePage = () => {
                 </button>
               </>
             )}
+            {adminInfo?.role === "super_admin" && (
+              <button onClick={() => setShowFinalization(true)}>Finalize round</button>
+            )}
             <button
-              onClick={fetchApplications}
+              onClick={() => fetchApplications(selectedCycle)}
               style={{
                 backgroundColor: "#007bff",
                 color: "white",
@@ -332,6 +380,15 @@ const AssociatePage = () => {
           </div>
         </div>
       </div>
+
+      <label>
+        Recruitment cycle{" "}
+        <select value={selectedCycle} onChange={(event) => changeCycle(event.target.value)}>
+          {cycles.map((cycle) => <option key={cycle} value={cycle}>{cycle}</option>)}
+        </select>
+      </label>
+
+      {adminInfo?.role === "super_admin" && selectedCycle && <ScheduleBoard key={selectedCycle} cycle={selectedCycle} />}
 
       <div className="tab-container">
         <div className="tabs">
@@ -367,6 +424,7 @@ const AssociatePage = () => {
           />
         ) : (
           <PhasesView
+            cycle={selectedCycle}
             applications={applications}
             setSelectedApplication={setSelectedApplication}
             setApplications={setApplications}
@@ -380,9 +438,11 @@ const AssociatePage = () => {
       {selectedApplication && (
         <ApplicationDetail
           application={selectedApplication}
+          cycle={selectedCycle}
           onClose={() => setSelectedApplication(null)}
           updateStatus={updateStatus}
           onCommentsChange={handleCommentsChange}
+          onPhoneChange={handlePhoneChange}
           caseNightConfig={caseNightConfig}
           adminInfo={adminInfo}
         />
@@ -398,6 +458,7 @@ const AssociatePage = () => {
       {showBuildCaseGroups && (
         <ModalErrorBoundary onClose={() => setShowBuildCaseGroups(false)}>
           <BuildCaseGroupsModal
+            cycle={selectedCycle}
             onClose={() => setShowBuildCaseGroups(false)}
             onBuilt={(created) => {
               setShowBuildCaseGroups(false);
@@ -407,9 +468,15 @@ const AssociatePage = () => {
         </ModalErrorBoundary>
       )}
 
+      {showFinalization && (
+        <ModalErrorBoundary onClose={() => setShowFinalization(false)}>
+          <RoundFinalizationModal cycle={selectedCycle} onClose={() => setShowFinalization(false)} onFinalized={() => fetchApplications(selectedCycle)} />
+        </ModalErrorBoundary>
+      )}
+
       {showCaseGroups && (
         <ModalErrorBoundary onClose={() => setShowCaseGroups(false)}>
-          <CaseGroupsModal caseNightConfig={caseNightConfig} onClose={() => setShowCaseGroups(false)} />
+          <CaseGroupsModal cycle={selectedCycle} caseNightConfig={caseNightConfig} onClose={() => setShowCaseGroups(false)} />
         </ModalErrorBoundary>
       )}
     </div>
@@ -664,8 +731,9 @@ const ImageModal = ({ imageUrl, onClose }) => (
 );
 
 // 🟢 **ApplicationDetail Component (Updated)**
-const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange }) => {
+const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange, onPhoneChange }) => {
   const [comments, setComments] = useState(application.comments || []);
+  const canEditApplications = adminInfo?.role === "super_admin" || !!adminInfo?.permissions?.canEditApplications;
   const [deletingCommentIds, setDeletingCommentIds] = useState([]);
   const canDeleteComments = adminInfo?.role === "super_admin" || !!adminInfo?.permissions?.canDeleteComments;
 
@@ -714,7 +782,7 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
 
     try {
       const authHeaders = await getAdminAuthHeaders();
-      const response = await axios.post(`${API_BASE_URL}/api/applications/${application._id}/comment`, {
+      const response = await axios.post(`${API_BASE_URL}/api/applications/${application._id}/comment?cycle=${encodeURIComponent(application.cycle)}`, {
         comment: newComment
       }, {
         headers: authHeaders
@@ -742,7 +810,7 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
     setDeletingCommentIds(prev => [...prev, commentId]);
     try {
       const authHeaders = await getAdminAuthHeaders();
-      await axios.delete(`${API_BASE_URL}/api/applications/${application._id}/comments/${commentId}`, {
+      await axios.delete(`${API_BASE_URL}/api/applications/${application._id}/comments/${commentId}?cycle=${encodeURIComponent(application.cycle)}`, {
         headers: authHeaders
       });
       applyCommentsUpdate(prev => prev.filter(c => c._id !== commentId));
@@ -751,6 +819,24 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
       alert(error.response?.data?.error || "Failed to delete comment. Please try again.");
     } finally {
       setDeletingCommentIds(prev => prev.filter(id => id !== commentId));
+    }
+  };
+
+  const handleEditPhone = async () => {
+    const input = window.prompt("New phone number:", application.phoneNumber || "");
+    if (input === null || input.trim() === "") return;
+
+    try {
+      const authHeaders = await getAdminAuthHeaders();
+      const response = await axios.patch(`${API_BASE_URL}/api/applications/${application._id}/phone`, {
+        phoneNumber: input
+      }, {
+        headers: authHeaders, params: { cycle }
+      });
+      onPhoneChange?.(application._id, response.data.phoneNumber);
+    } catch (error) {
+      console.error("Error updating phone number:", error);
+      alert(error.response?.data?.error || "Failed to update phone number. Please try again.");
     }
   };
 
@@ -773,6 +859,19 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
             />
             <p>
               <strong>Email:</strong> {application.email}
+            </p>
+            <p>
+              <strong>Phone:</strong>{" "}
+              {application.phoneNumber ? (
+                <a href={`tel:${application.phoneNumber}`}>{formatPhone(application.phoneNumber)}</a>
+              ) : (
+                formatPhone(application.phoneNumber)
+              )}
+              {canEditApplications && (
+                <button type="button" onClick={handleEditPhone} style={{ marginLeft: "8px" }}>
+                  Edit
+                </button>
+              )}
             </p>
             <p>
               <strong>Year:</strong> {application.studentYear}
@@ -1145,7 +1244,7 @@ const ApplicationDetail = ({ application, onClose, caseNightConfig, adminInfo, u
 };
 
 // 🟢 **PhasesView Component**
-const PhasesView = ({ applications, setSelectedApplication, setApplications, searchTerm, setSearchTerm, adminInfo }) => {
+const PhasesView = ({ cycle, applications, setSelectedApplication, setApplications, searchTerm, setSearchTerm, adminInfo }) => {
   const [phaseGroup, setPhaseGroup] = useState(1);
   const [phasePages, setPhasePages] = useState({});
   const [techFilter, setTechFilter] = useState("all"); // Tech filter state
@@ -1245,7 +1344,7 @@ const PhasesView = ({ applications, setSelectedApplication, setApplications, sea
       const statusesParam = phase.statuses.join(',');
       const headers = await getAdminAuthHeaders();
       const response = await axios.get(`${API_BASE_URL}/api/applications/export-by-status`, {
-        params: { statuses: statusesParam },
+        params: { statuses: statusesParam, cycle },
         responseType: 'blob',
         headers
       });
@@ -1345,7 +1444,7 @@ const PhasesView = ({ applications, setSelectedApplication, setApplications, sea
       const authHeaders = await getAdminAuthHeaders();
 
       // Update the application status
-      await axios.put(`${API_BASE_URL}/api/applications/${applicationId}`, {
+      await axios.put(`${API_BASE_URL}/api/applications/${applicationId}?cycle=${encodeURIComponent(cycle)}`, {
         status: newStatus,
         notes: `Moved from ${currentStatus} to ${newStatus} via drag and drop`
       }, {

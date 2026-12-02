@@ -3,10 +3,12 @@ const mongoose = require("mongoose");
 const multer = require("multer");
 const multerS3 = require("multer-s3");
 const router = express.Router();
+const { withAuditTransaction, recordAudit, fileReference } = require("../services/auditLog");
 const Application = require("../models/Application");
+const { getActiveCycle, selectCycle } = require("../config/cycleConfig");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
-const { requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
+const { checkAdminPermission, requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
 const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
 const { requireFileAccess } = require("../middleware/fileAccess");
 const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
@@ -16,6 +18,7 @@ const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/upl
 const { extensionOf, resolveFamily, isFamilyAllowedForField, fieldRejectionMessage } = require("../utils/fileSignature");
 const { withSignatureCheck, uploadRejected } = require("../utils/signatureStorage");
 const { normalizePhone } = require("../utils/phone");
+const { applicantSchedule } = require("../services/interviewSchedule");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 const { toApplicantView } = require("../utils/applicantView");
 const { LOCKED_STATUSES, isApplicationLocked } = require("../utils/applicationStatus");
@@ -196,7 +199,7 @@ const requireApplicationWindow = (req, res, next) => {
 
 // Submissions must come from a signed-in Google account; its verified email is the application's email
 const requireSignedInApplicant = async (req, res, next) => {
-  const email = await getVerifiedEmail(req);
+  const email = await getVerifiedEmail(req, res);
   if (!email) {
     return res.status(401).json({ error: "❌ Please sign in with Google before submitting your application." });
   }
@@ -209,13 +212,15 @@ const requireSignedInApplicant = async (req, res, next) => {
 const rejectLockedApplication = async (req, res, next) => {
   try {
     addNoStore(res);
-    const application = await Application.findOne({ email: req.params.email.toLowerCase() });
+    const applicationKey = { cycle: getActiveCycle(), email: req.params.email.toLowerCase() };
+    const application = await Application.findOne(applicationKey);
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
     }
     if (isApplicationLocked(application.status)) {
       return res.status(403).json({ error: LOCKED_APPLICATION_ERROR });
     }
+    res.locals.applicationKey = applicationKey;
     next();
   } catch (error) {
     console.error("❌ Error checking application lock:", error);
@@ -292,6 +297,7 @@ router.post(
 
       // Create application
       const newApplication = new Application({
+        cycle: getActiveCycle(),
         email: req.applicantEmail, // from the verified sign-in, never the form
         fullName: req.body.fullName,
         phoneNumber,
@@ -336,7 +342,7 @@ router.post(
       }
 
       if (error.code === 11000) {
-        // Unique index on email
+        // Unique index on cycle and email
         res.status(409).json({ error: DUPLICATE_APPLICATION_ERROR });
       } else if (error.name === 'ValidationError') {
         res.status(400).json({ error: `❌ ${Object.values(error.errors).map(e => e.message).join(', ')}` });
@@ -387,11 +393,22 @@ router.get("/deadline-status", (req, res) => {
   }
 });
 
-// All applications (array only)
-router.get("/all", requireAdminAuth, generalApiLimiter, async (req, res) => {
+router.get("/cycles", requireAdminAuth, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
-    const applications = await Application.find().sort({ createdAt: -1 }).lean();
+    const activeCycle = getActiveCycle();
+    const cycles = await Application.distinct("cycle");
+    res.json({ activeCycle, cycles: [...new Set([activeCycle, ...cycles.filter(Boolean)])].sort().reverse() });
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch recruitment cycles." });
+  }
+});
+
+// All applications (array only)
+router.get("/all", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
+  try {
+    addNoStore(res);
+    const applications = await Application.find({ cycle: req.cycle }).sort({ createdAt: -1 }).lean();
     res.json(applications);
   } catch (error) {
     console.error("❌ Error fetching all applications:", error);
@@ -400,7 +417,7 @@ router.get("/all", requireAdminAuth, generalApiLimiter, async (req, res) => {
 });
 
 // Paginated list
-router.get("/", requireAdminAuth, generalApiLimiter, async (req, res) => {
+router.get("/", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const page = parseInt(req.query.page) || 1;
@@ -408,8 +425,8 @@ router.get("/", requireAdminAuth, generalApiLimiter, async (req, res) => {
     const maxLimit = 200;
     const actualLimit = Math.min(limit, maxLimit);
     const skip = (page - 1) * actualLimit;
-    const totalApplications = await Application.countDocuments();
-    const applications = await Application.find()
+    const totalApplications = await Application.countDocuments({ cycle: req.cycle });
+    const applications = await Application.find({ cycle: req.cycle })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(actualLimit)
@@ -442,14 +459,24 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
   try {
     addNoStore(res);
     const s3Key = req.fileKey; // normalized and authorized by requireFileAccess
-    if (!isS3Configured()) {
-      return res.json({ url: `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}` });
-    }
-    const signedUrl = await getSignedUrl(s3Key, 3600);
-    res.json({ url: signedUrl });
+    const url = isS3Configured()
+      ? await getSignedUrl(s3Key, 3600)
+      : `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}`;
+    await recordAudit({ action: "file.link", actor: req.verifiedEmail, target: fileReference(s3Key) });
+    res.json({ url });
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
     res.status(500).json({ error: "❌ Failed to generate file URL." });
+  }
+});
+
+router.get("/email/:email/schedule", verifyFirebaseOwner, generalApiLimiter, async (req, res, next) => {
+  try {
+    addNoStore(res);
+    const schedules = await applicantSchedule(getActiveCycle(), req.verifiedEmail);
+    res.json({ schedules });
+  } catch (error) {
+    next(error);
   }
 });
 
@@ -458,7 +485,7 @@ router.get("/email/:email", verifyFirebaseOwner, generalApiLimiter, async (req, 
   try {
     addNoStore(res);
     const { email } = req.params;
-    const application = await Application.findOne({ email: email.toLowerCase() });
+    const application = await Application.findOne({ cycle: getActiveCycle(), email: email.toLowerCase() });
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
     }
@@ -469,7 +496,7 @@ router.get("/email/:email", verifyFirebaseOwner, generalApiLimiter, async (req, 
   }
 });
 
-router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req, res) => {
+router.get("/export-by-status", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
   try {
     let { statuses } = req.query;
     
@@ -483,6 +510,7 @@ router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req,
       : statuses.split(',').map(s => s.trim());
 
     const applications = await Application.find({ 
+      cycle: req.cycle,
       status: { $in: statusArray } 
     })
       .sort({ createdAt: -1 })
@@ -506,6 +534,7 @@ router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req,
       'Reason',
       'Zombie Answer',
       'Additional Info',
+      'Cycle',
       'Created Date',
       'Created Time',
       'Updated Date',
@@ -528,6 +557,7 @@ router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req,
         `"${(app.reason || '').replace(/"/g, '""')}"`,
         `"${(app.zombieAnswer || '').replace(/"/g, '""')}"`,
         `"${(app.additionalInfo || '').replace(/"/g, '""')}"`,
+        app.cycle || '',
         new Date(app.createdAt).toLocaleString(), // Splits across two cells due to comma
         new Date(app.updatedAt).toLocaleString()
       ];
@@ -537,6 +567,8 @@ router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req,
 
     const csvContent = csvRows.join('\n');
 
+    await recordAudit({ action: "applications.exported", actor: req.verifiedEmail, target: req.cycle,
+      cycle: req.cycle, count: applications.length });
     // Set response headers for file download
     res.setHeader('Content-Type', 'text/csv');
     const statusLabel = statusArray.length === 1 
@@ -553,7 +585,7 @@ router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req,
 });
 
 // By ID - require admin authentication
-router.get("/:id", requireAdminAuth, generalApiLimiter, async (req, res) => {
+router.get("/:id", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const { id } = req.params;
@@ -574,7 +606,7 @@ router.get("/:id", requireAdminAuth, generalApiLimiter, async (req, res) => {
       });
     }
     
-    const application = await Application.findById(id);
+    const application = await Application.findOne({ _id: id, cycle: req.cycle });
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this ID." });
     }
@@ -593,7 +625,6 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
 ]), handleUploadError, async (req, res) => {
   try {
     addNoStore(res);
-    const { email } = req.params; // rejectLockedApplication already sent 404 / 403 if needed
 
     // Phone is optional on edit (only validated when sent)
     let phoneNumber;
@@ -629,7 +660,7 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
 
     // Only matches while still unlocked, so a decision made during the upload isn't overwritten
     const updatedApplication = await Application.findOneAndUpdate(
-      { email: email.toLowerCase(), status: { $nin: LOCKED_STATUSES } },
+      { ...res.locals.applicationKey, status: { $nin: LOCKED_STATUSES } },
       updateData,
       { new: true, runValidators: true }
     );
@@ -651,18 +682,13 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
 });
 
 // Status update
-router.put("/:id", requireStatusChangePermission, async (req, res) => {
+router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) => {
   try {
     addNoStore(res);
     const { status, notes } = req.body;
 
     if (!["Under Review", "Case Night - Yes", "Case Night - No", "Final Interview - Yes", "Final Interview - No", "Final Interview - Maybe", "Accepted", "Rejected"].includes(status)) {
       return res.status(400).json({ error: "❌ Invalid status value" });
-    }
-
-    const currentApplication = await Application.findById(req.params.id);
-    if (!currentApplication) {
-      return res.status(404).json({ error: "❌ Application not found" });
     }
 
     const statusHistoryEntry = {
@@ -672,14 +698,16 @@ router.put("/:id", requireStatusChangePermission, async (req, res) => {
       notes: notes || ""
     };
 
-    const updatedApplication = await Application.findByIdAndUpdate(
-      req.params.id,
-      { 
-        status,
-        $push: { statusHistory: statusHistoryEntry }
-      },
-      { new: true }
-    );
+    const updatedApplication = await withAuditTransaction(async (session) => {
+      const query = { _id: req.params.id, cycle: req.cycle };
+      const current = await Application.findOne(query, "status", { session });
+      if (!current) return null;
+      const updated = await Application.findOneAndUpdate(query, { status, $push: { statusHistory: statusHistoryEntry } }, { new: true, session });
+      await recordAudit({ action: "application.status", actor: req.verifiedEmail, target: req.params.id, applicationId: req.params.id,
+        cycle: req.cycle, previous: current.status, current: status }, session);
+      return updated;
+    });
+    if (!updatedApplication) return res.status(404).json({ error: "❌ Application not found" });
 
     res.json(updatedApplication);
   } catch (error) {
@@ -688,19 +716,39 @@ router.put("/:id", requireStatusChangePermission, async (req, res) => {
    }
 });
 
+// Admin correction of an applicant's phone number
+router.patch("/:id/phone", checkAdminPermission("canEditApplications"), selectCycle, async (req, res) => {
+  try {
+    addNoStore(res);
+    const phoneNumber = normalizePhone(req.body.phoneNumber);
+    if (!phoneNumber) {
+      return res.status(400).json({ error: INVALID_PHONE_ERROR });
+    }
+
+    const updatedApplication = await Application.findOneAndUpdate(
+      { _id: req.params.id, cycle: req.cycle },
+      { phoneNumber },
+      { new: true }
+    );
+    if (!updatedApplication) {
+      return res.status(404).json({ error: "❌ Application not found" });
+    }
+
+    res.json({ phoneNumber: updatedApplication.phoneNumber });
+  } catch (error) {
+    console.error("❌ Error updating phone number:", error);
+    res.status(500).json({ error: "❌ Failed to update phone number." });
+  }
+});
+
 // Comments
-router.post("/:id/comment", requireCommentPermission, async (req, res) => {
+router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, res) => {
   try {
     addNoStore(res);
     const { comment } = req.body;
 
     if (!comment) {
       return res.status(400).json({ error: "❌ Comment is required." });
-    }
-
-    const application = await Application.findById(req.params.id);
-    if (!application) {
-      return res.status(404).json({ error: "❌ Application not found" });
     }
 
     const commentEntry = {
@@ -711,11 +759,15 @@ router.post("/:id/comment", requireCommentPermission, async (req, res) => {
       adminName: req.admin.name
     };
 
-    const updatedApplication = await Application.findByIdAndUpdate(
-      req.params.id,
-      { $push: { comments: commentEntry } },
-      { new: true }
-    );
+    const updatedApplication = await withAuditTransaction(async (session) => {
+      const updated = await Application.findOneAndUpdate(
+        { _id: req.params.id, cycle: req.cycle }, { $push: { comments: commentEntry } }, { new: true, session }
+      );
+      if (updated) await recordAudit({ action: "comment.added", actor: req.verifiedEmail,
+        target: String(commentEntry._id), applicationId: req.params.id, cycle: req.cycle }, session);
+      return updated;
+    });
+    if (!updatedApplication) return res.status(404).json({ error: "❌ Application not found" });
 
     res.json({
       message: "✅ Comment added successfully",
@@ -730,19 +782,19 @@ router.post("/:id/comment", requireCommentPermission, async (req, res) => {
 
 // Removes one comment with a single atomic $pull. Resolves to { application } on success,
 // or { missing: "application" | "comment" } saying which half of the lookup failed.
-async function deleteCommentById(applicationId, commentId) {
+async function deleteCommentById(applicationId, commentId, cycle, session) {
   const updated = await Application.findOneAndUpdate(
-    { _id: applicationId, "comments._id": commentId },
+    { _id: applicationId, cycle, "comments._id": commentId },
     { $pull: { comments: { _id: commentId } } },
-    { new: true }
+    { new: true, session }
   );
   if (updated) return { application: updated };
 
-  const exists = await Application.findById(applicationId);
+  const exists = await Application.findOne({ _id: applicationId, cycle }, "_id", { session });
   return { missing: exists ? "comment" : "application" };
 }
 
-router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, async (req, res) => {
+router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, selectCycle, async (req, res) => {
   try {
     addNoStore(res);
     const { id, commentId } = req.params;
@@ -751,7 +803,12 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, async 
       return res.status(400).json({ error: "❌ Invalid application or comment id." });
     }
 
-    const result = await deleteCommentById(id, commentId);
+    const result = await withAuditTransaction(async (session) => {
+      const outcome = await deleteCommentById(id, commentId, req.cycle, session);
+      if (outcome.application) await recordAudit({ action: "comment.removed", actor: req.verifiedEmail,
+        target: commentId, applicationId: id, cycle: req.cycle }, session);
+      return outcome;
+    });
     if (result.missing === "application") {
       return res.status(404).json({ error: "❌ Application not found" });
     }

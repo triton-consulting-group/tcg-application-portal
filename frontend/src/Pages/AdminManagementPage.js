@@ -21,6 +21,7 @@ const AdminManagementPage = () => {
       canEditApplications: true,
       canDeleteApplications: false,
       canManageAdmins: false,
+      canGrade: false,
       canViewAnalytics: true
     }
   });
@@ -66,6 +67,7 @@ const AdminManagementPage = () => {
           canEditApplications: true,
           canDeleteApplications: false,
           canManageAdmins: false,
+          canGrade: false,
           canViewAnalytics: true
         }
       });
@@ -88,6 +90,19 @@ const AdminManagementPage = () => {
         console.error("Error deactivating admin:", error);
         alert("Failed to deactivate admin");
       }
+    }
+  };
+
+  const changeGradingAccess = async (admin) => {
+    try {
+      const headers = await getAdminAuthHeaders();
+      const canGrade = !admin.permissions?.canGrade;
+      const response = await axios.put(`${API_BASE_URL}/api/admin/${encodeURIComponent(admin.email)}`,
+        { permissions: { canGrade } }, { headers });
+      setAdmins((current) => current.map((item) => item.email === admin.email
+        ? { ...item, permissions: response.data.admin.permissions } : item));
+    } catch {
+      alert("Could not update grading access. Refresh and try again.");
     }
   };
 
@@ -234,6 +249,11 @@ const AdminManagementPage = () => {
                     </div>
                   </td>
                   <td style={{ padding: "12px" }}>
+                    {admin.isActive && admin.role !== "super_admin" && (
+                      <button type="button" onClick={() => changeGradingAccess(admin)}>
+                        {admin.permissions?.canGrade ? "Revoke grading" : "Allow grading"}
+                      </button>
+                    )}
                     {admin.isActive && admin.role !== "super_admin" && (
                       <button 
                         onClick={() => handleDeactivateAdmin(admin.email)}
@@ -393,6 +413,15 @@ const AdminManagementPage = () => {
                         style={{ marginRight: "8px" }}
                       />
                       Can Manage Admins
+                    </label>
+                    <label style={{ display: "flex", alignItems: "center", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={newAdmin.permissions.canGrade}
+                        onChange={(e) => handlePermissionChange("canGrade", e.target.checked)}
+                        style={{ marginRight: "8px" }}
+                      />
+                      Can Grade Assigned Rooms
                     </label>
                     <label style={{ display: "flex", alignItems: "center", cursor: "pointer" }}>
                       <input

@@ -1,3 +1,4 @@
+jest.mock("../services/auditLog");
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
@@ -97,4 +98,14 @@ test("local-storage mode returns a backend URL for the owner", async () => {
   expect(res.status).toBe(200);
   expect((await res.json()).url).toMatch(/\/uploads\/123-a\.pdf$/);
   expect(s3Config.getSignedUrl).not.toHaveBeenCalled();
+});
+
+test("successful link issuance records the verified actor and opaque file reference", async () => {
+  mockVerifyIdToken.mockResolvedValue({ email: "viewer@example.test", email_verified: true });
+  Admin.findOne.mockResolvedValue({ role: "admin" });
+  const res = await get(MY_RESUME, bearer);
+  expect(res.status).toBe(200);
+  expect(require("../services/auditLog").recordAudit).toHaveBeenCalledWith({
+    action: "file.link", actor: "viewer@example.test", target: expect.stringMatching(/^[a-f0-9]{64}$/)
+  });
 });

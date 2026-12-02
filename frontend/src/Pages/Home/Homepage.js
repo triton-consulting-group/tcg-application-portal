@@ -21,7 +21,6 @@ import API_BASE_URL from "../../config/api";
 function HomePage() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [currentUser, setCurrentUser] = useState(null);
-    const [shouldNavigateAfterLogin, setShouldNavigateAfterLogin] = useState(false);
     const [applyMessage, setApplyMessage] = useState(null);
 
     const navigate = useNavigate();
@@ -31,22 +30,16 @@ function HomePage() {
         const unsubscribe = onAuthStateChanged(auth, (user) => {
             console.log("Auth state changed:", user ? user.email : "No user");
             setCurrentUser(user);
-            
-            if (user && shouldNavigateAfterLogin) {
-                console.log("User signed in, navigating to application");
-                setShouldNavigateAfterLogin(false);
-                closeModal();
-                navigate(`/application?email=${encodeURIComponent(user.email)}`);
-            }
         });
         return () => unsubscribe();
-    }, [shouldNavigateAfterLogin, navigate]);
+    }, []);
 
     const openModal = () => setIsModalOpen(true);
     const closeModal = () => setIsModalOpen(false);
 
-    const handleSuccessfulSignIn = () => {
-        console.log("handleSuccessfulSignIn called - auth state change will handle navigation");
+    const handleSuccessfulSignIn = (path) => {
+        closeModal();
+        navigate(path);
     };
 
     // Check if application window is open
@@ -87,7 +80,6 @@ function HomePage() {
                 navigate(`/application?email=${encodeURIComponent(currentUser.email)}`);
             } else {
                 console.log("User not signed in, opening modal");
-                setShouldNavigateAfterLogin(true);
                 openModal();
             }
         } catch (err) {

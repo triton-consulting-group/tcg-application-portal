@@ -1,3 +1,4 @@
+jest.mock("../services/auditLog");
 const mockVerifyIdToken = jest.fn();
 const mockSave = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
@@ -147,7 +148,7 @@ test("PUT applies only allowlisted fields and never renames the target", async (
   });
   expect(res.status).toBe(200);
   const [filter, update] = Admin.findOneAndUpdate.mock.calls[0];
-  expect(filter).toEqual({ email: "reg@ucsd.edu" });
+  expect(filter).toEqual({ email: "reg@ucsd.edu", role: REGULAR.role });
   expect(update).toEqual({ $set: { "permissions.canAddComments": true } });
 });
 
@@ -188,4 +189,15 @@ describe("/check", () => {
 test("the unauthenticated /permissions/:email lookup is gone", async () => {
   const res = await call("GET", "/permissions/super@ucsd.edu", null, false);
   expect(res.status).toBe(404);
+});
+
+test("canGrade is an explicit assignable permission with a durable admin audit", async () => {
+  signInAs(MANAGER, REGULAR);
+  Admin.findOneAndUpdate.mockResolvedValue({ ...REGULAR, permissions: { canGrade: true } });
+  const res = await call("PUT", "/reg@ucsd.edu", { permissions: { canGrade: true } });
+  expect(res.status).toBe(200);
+  expect(Admin.findOneAndUpdate.mock.calls[0][1]).toEqual({ $set: { "permissions.canGrade": true } });
+  expect(require("../services/auditLog").recordAudit).toHaveBeenCalledWith(
+    expect.objectContaining({ action: "admin.updated", actor: MANAGER.email, changedFields: ["permissions.canGrade"] }), expect.anything()
+  );
 });

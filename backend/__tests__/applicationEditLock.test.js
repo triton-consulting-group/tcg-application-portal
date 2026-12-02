@@ -74,7 +74,9 @@ test("the save only matches an unlocked application", async () => {
   storedWithStatus("Under Review");
   await edit();
   const [filter] = Application.findOneAndUpdate.mock.calls[0];
-  expect(filter).toEqual({ email: EMAIL, status: { $nin: LOCKED_STATUSES } });
+  const applicationKey = { cycle: "2026-fall", email: EMAIL };
+  expect(Application.findOne).toHaveBeenCalledWith(applicationKey);
+  expect(filter).toEqual({ ...applicationKey, status: { $nin: LOCKED_STATUSES } });
 });
 
 test("a decision made between the check and the save is 403", async () => {

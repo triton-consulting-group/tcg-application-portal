@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
-import { auth, provider, getSignInErrorMessage } from "./firebaseConfig"; // ✅ Use exported auth and provider
+import { signOut, onAuthStateChanged } from "firebase/auth";
+import { auth, getSignInErrorMessage } from "./firebaseConfig";
+import { startGoogleSignIn } from "./googleSignIn";
 
 export default function AuthButton({ onSuccessfulSignIn }) {
     const [user, setUser] = useState(null);
@@ -20,13 +21,8 @@ export default function AuthButton({ onSuccessfulSignIn }) {
     const handleSignIn = async () => {
         setIsLoading(true);
         try {
-            // Use popup method to avoid page refresh
-            const result = await signInWithPopup(auth, provider);
-            console.log("Popup sign-in successful:", result.user.displayName);
-            // Call the callback after successful sign-in
-            if (onSuccessfulSignIn && typeof onSuccessfulSignIn === 'function') {
-                onSuccessfulSignIn();
-            }
+            const path = await startGoogleSignIn("apply");
+            if (path) onSuccessfulSignIn?.(path);
         } catch (error) {
             console.error("Error signing in:", error.message);
             alert(getSignInErrorMessage(error));

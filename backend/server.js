@@ -8,7 +8,6 @@ const { isS3Configured } = require("./config/s3Config");
 const { getTrustProxyHops } = require("./config/proxyConfig");
 
 dotenv.config(); // Load environment variables
-connectDB(); // Connect to MongoDB
 
 const app = express();
 
@@ -27,6 +26,7 @@ app.use(cors({
   ],
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  exposedHeaders: ['WWW-Authenticate'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-email'],
   optionsSuccessStatus: 200 // Some legacy browsers (IE11, various SmartTVs) choke on 204
 }));
@@ -48,6 +48,7 @@ app.use((req, res, next) => {
 app.use("/api/auth", require("./routes/auth"));
 app.use("/api/applications", require("./routes/applications"));
 app.use("/api/admin", require("./routes/admin"));
+app.use("/api/rounds", require("./routes/roundRooms"));
 app.use("/api/case-groups", require("./routes/caseGroups"));
 
 // File serving - only serve local files if S3 is not configured
@@ -95,11 +96,11 @@ process.on('SIGINT', () => {
 });
 
 // Start server
-app.listen(PORT, () => {
+connectDB().then(() => app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   console.log(`📊 Environment: ${process.env.NODE_ENV || 'development'}`);
   console.log(`🔗 Health check: http://localhost:${PORT}/health`);
-});
+}));
 
 // Export for Railway deployment
 if (process.env.NODE_ENV === 'production') {

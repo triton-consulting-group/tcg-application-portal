@@ -1,13 +1,14 @@
 const express = require("express");
 const router = express.Router();
 const Admin = require("../models/Admin");
+const { withAuditTransaction, recordAudit } = require("../services/auditLog");
 const User = require("../models/User");
 const { requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
 
 const ROLES = ["admin", "super_admin"];
 const PERMISSION_KEYS = [
   "canViewApplications", "canEditApplications", "canDeleteApplications", "canManageAdmins",
-  "canViewAnalytics", "canChangeStatus", "canAddComments", "canDeleteComments", "canDragDrop"
+  "canViewAnalytics", "canChangeStatus", "canAddComments", "canDeleteComments", "canDragDrop", "canGrade"
 ];
 
 // Admin management needs super_admin or canManageAdmins (runs after requireAdminAuth)
@@ -31,7 +32,7 @@ const grantsElevatedAccess = (role, permissions) =>
 // Check if the signed-in user is an admin
 router.post("/check", async (req, res) => {
   try {
-    const email = await getVerifiedEmail(req);
+    const email = await getVerifiedEmail(req, res);
     if (!email) {
       return res.status(401).json({ isAdmin: false, error: "Invalid or missing authentication" });
     }
@@ -93,22 +94,13 @@ router.post("/", requireAdminAuth, requireManageAdmins, async (req, res) => {
       return res.status(400).json({ error: "Admin with this email already exists" });
     }
 
-    const newAdmin = new Admin({
-      email,
-      name,
-      role,
-      permissions: pickPermissions(permissions),
-      createdBy: req.admin.email
+    const newAdmin = await withAuditTransaction(async (session) => {
+      const admin = new Admin({ email, name, role, permissions: pickPermissions(permissions), createdBy: req.verifiedEmail });
+      await admin.save({ session });
+      await User.findOneAndUpdate({ email }, { email, name, role: "associate" }, { upsert: true, new: true, session });
+      await recordAudit({ action: "admin.created", actor: req.verifiedEmail, target: email, current: role, permissions: pickPermissions(permissions) }, session);
+      return admin;
     });
-
-    await newAdmin.save();
-
-    // Also create/update user record
-    await User.findOneAndUpdate(
-      { email },
-      { email, name, role: "associate" },
-      { upsert: true, new: true }
-    );
 
     res.status(201).json({
       message: "Admin created successfully",
@@ -157,7 +149,14 @@ router.put("/:email", requireAdminAuth, requireManageAdmins, async (req, res) =>
       update[`permissions.${key}`] = value;
     }
 
-    const admin = await Admin.findOneAndUpdate({ email }, { $set: update }, { new: true, runValidators: true });
+    const admin = await withAuditTransaction(async (session) => {
+      const updated = await Admin.findOneAndUpdate({ email, role: target.role }, { $set: update }, { new: true, runValidators: true, session });
+      if (updated) await recordAudit({ action: "admin.updated", actor: req.verifiedEmail, target: email,
+        changedFields: Object.keys(update), previous: target.role, current: updated.role,
+        permissions: pickPermissions(permissions), active: updated.isActive }, session);
+      return updated;
+    });
+    if (!admin) return res.status(409).json({ error: "Admin changed. Reload and try again." });
 
     res.json({
       message: "Admin updated successfully",
@@ -192,11 +191,11 @@ router.delete("/:email", requireAdminAuth, requireManageAdmins, async (req, res)
       return res.status(403).json({ error: "Only super admins can modify super admins" });
     }
 
-    const admin = await Admin.findOneAndUpdate(
-      { email },
-      { isActive: false },
-      { new: true }
-    );
+    const admin = await withAuditTransaction(async (session) => {
+      const updated = await Admin.findOneAndUpdate({ email, role: target.role }, { isActive: false }, { new: true, session });
+      if (updated) await recordAudit({ action: "admin.deactivated", actor: req.verifiedEmail, target: email }, session);
+      return updated;
+    });
 
     if (!admin) {
       return res.status(404).json({ error: "Admin not found" });
