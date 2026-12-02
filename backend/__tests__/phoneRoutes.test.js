@@ -32,7 +32,7 @@ const express = require("express");
 const Admin = require("../models/Admin");
 const Application = require("../models/Application");
 const applications = require("../routes/applications");
-const { LOCKED_STATUSES } = require("../utils/applicationStatus");
+const { EDITABLE_STATUS_FILTER } = require("../utils/applicationStatus");
 
 let server;
 let base;
@@ -126,7 +126,7 @@ describe("PUT /api/applications/email/:email phone number", () => {
     const res = await send("PUT", `/email/${owner}`, { phoneNumber: "858-555-0199" }, asOwner);
     expect(res.status).toBe(200);
     const [filter, update, options] = Application.findOneAndUpdate.mock.calls[0];
-    expect(filter).toEqual({ cycle: "2026-fall", email: owner, status: { $nin: LOCKED_STATUSES } });
+    expect(filter).toEqual({ cycle: "2026-fall", email: owner, status: EDITABLE_STATUS_FILTER });
     expect(update.phoneNumber).toBe("+18585550199");
     expect(options).toMatchObject({ runValidators: true });
   });
@@ -162,7 +162,7 @@ describe("GET /api/applications/export-by-status", () => {
     expect(res.status).toBe(200);
     const [header, row] = (await res.text()).split("\n");
     expect(header.split(",").slice(0, 3)).toEqual(["Name", "Email", "Phone"]);
-    expect(row).toContain("applicant@ucsd.edu,+18585550123,");
+    expect(row).toContain('"applicant@ucsd.edu","+18585550123",');
   });
 });
 

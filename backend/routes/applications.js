@@ -24,10 +24,12 @@ const { normalizePhone } = require("../utils/phone");
 const { applicantSchedule } = require("../services/interviewSchedule");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 const { toApplicantView } = require("../utils/applicantView");
-const { LOCKED_STATUSES, isApplicationLocked } = require("../utils/applicationStatus");
+const { EDITABLE_STATUS_FILTER, isEditableStatus, isDeadlinePassed } = require("../utils/applicationStatus");
+const { csvCell } = require("../utils/csv");
 const { emailService } = require("../config/emailConfig");
 
 const LOCKED_APPLICATION_ERROR = "❌ Your application can't be edited after a decision has been made.";
+const DEADLINE_LOCKED_ERROR = "❌ The application deadline has passed, so it can no longer be edited.";
 const INVALID_PHONE_ERROR = "❌ Please enter a valid phone number (10-digit US number, or international starting with +).";
 const DUPLICATE_APPLICATION_ERROR = "❌ You've already submitted an application. Use View My Application to edit it.";
 
@@ -42,6 +44,8 @@ function parseMaybeDate(val) {
   const d = new Date(val);
   return isNaN(d.getTime()) ? null : d;
 }
+// Lock inputs for applicant edits: the application deadline from portal settings (null when none is set)
+const lockOptions = (req) => ({ deadline: parseMaybeDate(req.portalSettings.window.applicationDeadline), now: nowUtc() });
 function nowUtc() {
   return new Date(); // backend runs in UTC; compute consistently
 }
@@ -227,8 +231,12 @@ const rejectLockedApplication = async (req, res, next) => {
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
     }
-    if (isApplicationLocked(application.status)) {
+    if (!isEditableStatus(application.status)) {
       return res.status(403).json({ error: LOCKED_APPLICATION_ERROR });
+    }
+    const { deadline, now } = lockOptions(req);
+    if (isDeadlinePassed(deadline, now)) {
+      return res.status(403).json({ error: DEADLINE_LOCKED_ERROR });
     }
     res.locals.applicationKey = applicationKey;
     next();
@@ -351,7 +359,7 @@ router.post(
       const beforeResponse = Date.now();
       res.status(201).json({
         message: "✅ Application submitted successfully!",
-        application: toApplicantView(newApplication),
+        application: toApplicantView(newApplication, lockOptions(req)),
       });
       const afterResponse = Date.now();
       console.log(`⏱️ Response sent (${afterResponse - beforeResponse}ms)`);
@@ -523,7 +531,7 @@ router.get("/email/:email", verifyFirebaseOwner, generalApiLimiter, async (req, 
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
     }
-    res.json(toApplicantView(application));
+    res.json(toApplicantView(application, lockOptions(req)));
   } catch (error) {
     console.error("❌ Error fetching application by email:", error);
     res.status(500).json({ error: "❌ Failed to fetch application." });
@@ -579,22 +587,24 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicatio
 
     applications.forEach(app => {
       const row = [
-        `"${(app.fullName || '').replace(/"/g, '""')}"`, // Escape quotes in CSV
-        app.email || '',
-        app.phoneNumber || '',
-        `"${(app.major || '').replace(/"/g, '""')}"`,
-        app.studentYear || '',
-        app.candidateType || '',
-        `"${(app.caseNightPreferences || []).join(', ').replace(/"/g, '""')}"`,
-        app.status || '',
-        app.appliedBefore || '',
-        `"${(app.reason || '').replace(/"/g, '""')}"`,
-        `"${(app.zombieAnswer || '').replace(/"/g, '""')}"`,
-        `"${(app.additionalInfo || '').replace(/"/g, '""')}"`,
-        app.cycle || '',
-        new Date(app.createdAt).toLocaleString(), // Splits across two cells due to comma
-        new Date(app.updatedAt).toLocaleString()
-      ];
+        app.fullName,
+        app.email,
+        app.phoneNumber,
+        app.major,
+        app.studentYear,
+        app.candidateType,
+        (app.caseNightPreferences || []).join(', '),
+        app.status,
+        app.appliedBefore,
+        app.reason,
+        app.zombieAnswer,
+        app.additionalInfo,
+        app.cycle,
+        new Date(app.createdAt).toLocaleDateString(),
+        new Date(app.createdAt).toLocaleTimeString(),
+        new Date(app.updatedAt).toLocaleDateString(),
+        new Date(app.updatedAt).toLocaleTimeString()
+      ].map(csvCell);
       csvRows.push(row.join(','));
     });
 
@@ -694,9 +704,9 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
       updateData.image = isS3Configured() ? req.files["image"][0].location : `/uploads/${req.files["image"][0].filename}`;
     }
 
-    // Only matches while still unlocked, so a decision made during the upload isn't overwritten
+    // Only matches while still Under Review, so a decision made during the upload isn't overwritten
     const updatedApplication = await Application.findOneAndUpdate(
-      { ...res.locals.applicationKey, status: { $nin: LOCKED_STATUSES } },
+      { ...res.locals.applicationKey, status: EDITABLE_STATUS_FILTER },
       updateData,
       { new: true, runValidators: true }
     );
@@ -706,7 +716,7 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
 
     res.json({
       message: "✅ Application updated successfully!",
-      application: toApplicantView(updatedApplication),
+      application: toApplicantView(updatedApplication, lockOptions(req)),
     });
   } catch (error) {
     console.error("❌ Error updating application:", error);
@@ -722,6 +732,7 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
   try {
     addNoStore(res);
     const { status, notes } = req.body;
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "Invalid application id." });
 
     if (!["Under Review", "Case Night - Yes", "Case Night - No", "Final Interview - Yes", "Final Interview - No", "Final Interview - Maybe", "Accepted", "Rejected"].includes(status)) {
       return res.status(400).json({ error: "❌ Invalid status value" });

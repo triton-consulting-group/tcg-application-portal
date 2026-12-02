@@ -72,7 +72,7 @@ const applicantFields = (email = EMAIL) => ({
 const storedDocument = (overrides = {}) => Application.hydrate({
   _id: new mongoose.Types.ObjectId(APP_ID),
   ...applicantFields(),
-  status: "Case Night - Yes",
+  status: "Under Review",
   statusHistory: [{ status: "Case Night - Yes", changedBy: "board@ucsd.edu", changedAt: new Date("2026-10-03"), notes: "strong reasoning" }],
   comments: [{ _id: new mongoose.Types.ObjectId(), comment: "internal note", commentedBy: "board@ucsd.edu", commentedAt: new Date("2026-10-03"), adminName: "Board Member" }],
   createdAt: new Date("2026-10-01T00:00:00.000Z"),
@@ -226,7 +226,7 @@ describe("PUT /email/:email (applicant edits their application)", () => {
     });
     expect(res.status).toBe(200);
     const [filter, update] = Application.findOneAndUpdate.mock.calls[0];
-    expect(filter).toMatchObject({ email: EMAIL, cycle: "2026-fall", status: { $nin: ["Accepted", "Rejected", "Final Interview - Yes"] } });
+    expect(filter).toMatchObject({ email: EMAIL, cycle: "2026-fall", status: { $in: ["Under Review", null] } });
     expect(update).not.toHaveProperty("status");
     expect(update).not.toHaveProperty("comments");
     expect(update).not.toHaveProperty("statusHistory");

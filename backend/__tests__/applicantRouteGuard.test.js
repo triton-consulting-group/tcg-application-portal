@@ -192,7 +192,7 @@ describe("applicant routes never return board-only data", () => {
   const storedDocument = () => Application.hydrate({
     _id: new mongoose.Types.ObjectId("64b000000000000000000001"),
     email: EMAIL, fullName: "Test Applicant", phoneNumber: "+18585550123", studentYear: "2nd", major: "Economics",
-    appliedBefore: "No", candidateType: "Tech", reason: "Because", status: "Case Night - Yes",
+    appliedBefore: "No", candidateType: "Tech", reason: "Because", status: "Under Review",
     statusHistory: [{ status: "Case Night - Yes", changedBy: "board@ucsd.edu", notes: "strong reasoning" }],
     comments: [{ comment: "internal note", commentedBy: "board@ucsd.edu", adminName: "Board Member" }],
     __v: 1,

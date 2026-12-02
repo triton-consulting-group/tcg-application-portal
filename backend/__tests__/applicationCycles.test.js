@@ -13,7 +13,7 @@ jest.mock('../models/Application', () => {
 jest.mock('../config/s3Config', () => ({ s3: {}, S3_CONFIG: { uploadSettings: { maxFileSize: 1024, allowedMimeTypes: [] } }, isS3Configured: () => false }));
 const express = require('express');
 const Application = require('../models/Application');
-const { LOCKED_STATUSES } = require('../utils/applicationStatus');
+const { EDITABLE_STATUS_FILTER } = require('../utils/applicationStatus');
 const Admin = require('../models/Admin');
 const routes = require('../routes/applications');
 let server, base;
@@ -29,7 +29,7 @@ beforeEach(() => {
   process.env.ACTIVE_RECRUITMENT_CYCLE = '2027-winter';
   mockVerifyIdToken.mockResolvedValue({ email, email_verified: true });
   Admin.findOne.mockResolvedValue({ email, role: 'super_admin' });
-  Application.findOne.mockResolvedValue({ _id: id, cycle: '2027-winter', email });
+  Application.findOne.mockResolvedValue({ _id: id, cycle: '2027-winter', email, status: 'Under Review' });
   Application.findOneAndUpdate.mockResolvedValue({ _id: id, comments: [] });
   const chain = { sort: () => chain, skip: () => chain, limit: () => chain, lean: async () => [] };
   Application.find.mockReturnValue(chain);
@@ -52,7 +52,7 @@ test('applicant lookup and edit stay in active cycle despite overrides', async (
   expect(Application.findOne).toHaveBeenLastCalledWith({ cycle: '2027-winter', email });
   expect((await request(`/email/${email}?cycle=2026-fall`, 'PUT', { cycle: '2026-fall', fullName: 'Changed' })).status).toBe(200);
   expect(Application.findOneAndUpdate.mock.calls[0][0]).toEqual({
-    cycle: '2027-winter', email, status: { $nin: LOCKED_STATUSES }
+    cycle: '2027-winter', email, status: EDITABLE_STATUS_FILTER
   });
   expect(Application.findOneAndUpdate.mock.calls[0][1]).not.toHaveProperty('cycle');
 });

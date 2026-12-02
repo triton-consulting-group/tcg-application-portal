@@ -129,7 +129,7 @@ describe("toApplicantView", () => {
   });
 
   test("keeps null file fields (the frontend checks them) and omits fields that are missing", () => {
-    const view = toApplicantView({ email: "applicant@ucsd.edu", resume: null });
+    const view = toApplicantView({ email: "applicant@ucsd.edu", resume: null, status: "Under Review" });
     expect(view).toEqual({ email: "applicant@ucsd.edu", resume: null, canEdit: true });
   });
 

@@ -9,14 +9,15 @@ const APPLICANT_VISIBLE_FIELDS = Object.freeze([
 ]);
 
 // Returns a plain object with only the applicant-visible fields of a Mongoose document or plain object.
-const toApplicantView = (application) => {
+// lockOptions ({ deadline, now }) lets canEdit reflect the application deadline too.
+const toApplicantView = (application, lockOptions) => {
   if (!application) return application;
   const source = typeof application.toObject === "function" ? application.toObject() : application;
   const view = {};
   for (const field of APPLICANT_VISIBLE_FIELDS) {
     if (source[field] !== undefined) view[field] = source[field];
   }
-  view.canEdit = !isApplicationLocked(source.status);
+  view.canEdit = !isApplicationLocked(source.status, lockOptions);
   return view;
 };
 
