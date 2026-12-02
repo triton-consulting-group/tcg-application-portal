@@ -20,3 +20,22 @@ test("shows the assigned room, caser, notes and grading progress", () => {
   expect(screen.getByText("1 of 1 graded")).toBeInTheDocument();
   expect(screen.getByText("Split decision")).toBeInTheDocument();
 });
+test("hides grades and progress from admins who can't see them, and marks cancelled members", () => {
+  render(<GroupDetails group={{ ...group, gradesVisible: false, graded: null, total: 1,
+    members: [{ applicationId: "a", name: "Avery" }, { applicationId: "b", name: "Blake", cancelled: true }] }} />);
+  expect(screen.queryByText(/graded/)).not.toBeInTheDocument();
+  expect(screen.getByText("Cancelled")).toBeInTheDocument();
+});
+test("counts only active members in grading progress", () => {
+  render(<GroupDetails group={{ ...group, gradesVisible: true, graded: 1, total: 1,
+    members: [{ applicationId: "a", name: "Avery", grade: "Pass" }, { applicationId: "b", name: "Blake", cancelled: true, grade: "Fail" }] }} />);
+  expect(screen.getByText("1 of 1 graded")).toBeInTheDocument();
+});
+test("saving notes on a group without any sends an empty string", async () => {
+  const saveNotes = jest.fn().mockResolvedValue({ notes: "" });
+  const { notes: _omit, ...legacy } = group;
+  render(<GroupDetails group={{ ...legacy, canEdit: true }} saveNotes={saveNotes} />);
+  screen.getByRole("button", { name: "Save notes" }).click();
+  expect(saveNotes).toHaveBeenCalledWith("");
+  expect(await screen.findByText("Notes saved.")).toBeInTheDocument();
+});

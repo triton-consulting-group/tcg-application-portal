@@ -44,3 +44,12 @@ test("super admin reaches the write handler using the verified account", async (
   expect((await request("super_admin", "POST", "/rooms")).status).toBe(201);
   expect(saveRoom.mock.calls[0][2]).toBe("test@example.test");
 });
+test("a failed round lookup returns a JSON error instead of an HTML page", async () => {
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  mockVerifyIdToken.mockResolvedValue({ email: "test@example.test", email_verified: true });
+  jest.spyOn(Admin, "findOne").mockResolvedValue({ role: "admin", email: "test@example.test" });
+  jest.spyOn(Round, "findById").mockRejectedValue(new Error("connection reset"));
+  const response = await fetch(url + "/rooms", { headers: { Authorization: "Bearer test" } });
+  expect(response.status).toBe(500);
+  expect(await response.json()).toEqual({ error: "Unable to load or update the room schedule." });
+});

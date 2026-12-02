@@ -23,7 +23,7 @@ export default function RoomsLauncher({ cycle, canCreate }) {
     } catch (err) { setError(displayError(err)); }
     finally { setBusy(false); }
   };
-  return <div><button disabled={busy} aria-expanded={open} onClick={show}>Rooms</button>
+  return <div><button disabled={busy || !cycle} aria-expanded={open} onClick={show}>Rooms</button>
     {open && <div>{error && <p role="alert">{error}</p>}
       {rounds?.map(round => <p key={round._id}><a href={'/associate/rounds/' + round._id + '/rooms'}>{round.name} rooms</a></p>)}
       {rounds && !rounds.some(round => round.kind === "case-night") && (canCreate ?

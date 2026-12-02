@@ -9,6 +9,9 @@ const { httpError } = require("./recruitmentRounds");
 
 const sameId = (a, b) => String(a) === String(b);
 const scope = (round) => ({ cycle: round.cycle, roundId: round._id });
+const lower = email => String(email).trim().toLowerCase();
+// Admin emails are stored as entered, so match them without regard to case.
+const caseInsensitive = { locale: "en", strength: 2 };
 const groupList = (round, session) => Group.find(scope(round)).select("groupId candidateType timeSlot timeSlotDisplay groupNumber roomId")
   .sort({ timeSlot: 1, candidateType: 1, groupNumber: 1, _id: 1 }).session(session).lean();
 const roomList = (round, session) => Room.find(scope(round)).sort({ timeSlot: 1, location: 1, _id: 1 }).session(session).lean();
@@ -45,7 +48,8 @@ async function board(round, user, caseNightConfig) {
     roomList(round, null), groupList(round, null),
     user.role === "super_admin" ? Admin.find({ isActive: true }).select("name email -_id").sort({ name: 1 }).lean() : []
   ]);
-  return { round, slots: slotsFor(round, groups, caseNightConfig), rooms, groups, admins,
+  return { round, slots: slotsFor(round, groups, caseNightConfig), rooms, groups,
+    admins: admins.map(admin => ({ ...admin, email: lower(admin.email) })),
     canEdit: user.role === "super_admin" && round.status !== "finalized" };
 }
 
@@ -95,17 +99,23 @@ async function deleteRoom(round, session, by, id) {
   return { removed: true };
 }
 
-async function assignCasers(round, session, by, id, input) {
+async function assignCasers(round, session, by, id, input, caseNightConfig) {
   const room = await roomById(round, id, session);
   if (!Array.isArray(input.casers) || input.casers.some(email => typeof email !== "string")) {
     throw httpError(400, "Choose active admins from the caser list.");
   }
-  const emails = [...new Set(input.casers.map(email => email.trim().toLowerCase()))];
-  const admins = await Admin.find({ email: { $in: emails }, isActive: true }).select("name email").session(session).lean();
-  if (admins.length !== emails.length) throw httpError(400, "Every selected caser must be an active admin.");
+  const emails = [...new Set(input.casers.map(lower))];
+  const admins = (await Admin.find({ email: { $in: emails } }).collation(caseInsensitive).select("name email isActive").session(session).lean())
+    .map(admin => ({ ...admin, email: lower(admin.email) }));
+  // Casers already on the room may stay even if their account was deactivated, so the room can still be edited or emptied.
+  const current = new Set(room.casers.map(lower));
+  const active = new Set(admins.filter(admin => admin.isActive).map(admin => admin.email));
+  if (emails.some(email => !current.has(email) && !active.has(email))) throw httpError(400, "Every selected caser must be an active admin.");
+  const names = new Map(admins.map(admin => [admin.email, admin.name]));
+  const label = slotsFor(round, await groupList(round, session), caseNightConfig)[room.timeSlot] || room.timeSlot;
   const bookings = await Room.find({ ...scope(round), _id: { $ne: room._id }, timeSlot: room.timeSlot, casers: { $in: emails } }).session(session).lean();
-  const warnings = bookings.flatMap(other => admins.filter(admin => other.casers.includes(admin.email)).map(admin => ({
-    code: "double-booked", message: admin.name + " is already in " + other.location + " in slot " + room.timeSlot + "."
+  const warnings = bookings.flatMap(other => emails.filter(email => other.casers.includes(email)).map(email => ({
+    code: "double-booked", message: (names.get(email) || email) + " is already in " + other.location + " at " + label + "."
   })));
   checkWarnings(warnings, input.confirmWarnings);
   room.casers = emails;
@@ -162,7 +172,11 @@ async function autoPlacement(round, session, by, fingerprint) {
   return plan;
 }
 
-async function groupDetail(round, groupId, user) {
+// Grades follow the progress board's rule: the board sees every room, graders only rooms they case.
+const canSeeGrades = (user, room, viewerEmail) => user.role === "super_admin" ||
+  Boolean(user.permissions?.canGrade && room && viewerEmail && room.casers.includes(lower(viewerEmail)));
+
+async function groupDetail(round, groupId, user, viewerEmail) {
   const group = await Group.findOne({ ...scope(round), _id: groupId })
     .populate({ path: "members.applicationId", select: "fullName studentYear candidateType", match: { cycle: round.cycle } }).lean();
   if (!group) throw httpError(404, "Group not found in this round.");
@@ -170,14 +184,19 @@ async function groupDetail(round, groupId, user) {
     group.roomId && Room.findOne({ ...scope(round), _id: group.roomId }).select("location notes casers").lean(),
     Evaluation.find({ ...scope(round), groupId: group._id }).select("applicationId result").lean()
   ]);
+  const showGrades = canSeeGrades(user, room, viewerEmail);
   const members = group.members.map(member => {
     const application = member.applicationId;
     const results = [...new Set(grades.filter(grade => application && sameId(grade.applicationId, application._id)).map(grade => grade.result))];
+    const grade = results.length > 1 ? "Split decision" : results[0] || null;
     return { applicationId: application?._id, name: application?.fullName || member.applicantName, year: application?.studentYear,
-      track: application?.candidateType || group.candidateType, grade: results.length > 1 ? "Split decision" : results[0] || null };
+      track: application?.candidateType || group.candidateType, cancelled: member.status === "Cancelled",
+      ...(showGrades ? { grade } : {}) };
   });
-  return { id: group._id, name: group.groupId, cycle: round.cycle, time: group.timeSlotDisplay, notes: group.notes, room: room || null,
-    members, graded: members.filter(member => member.grade).length, canEdit: user.role === "super_admin" && round.status !== "finalized" };
+  const active = members.filter(member => !member.cancelled);
+  return { id: group._id, name: group.groupId, cycle: round.cycle, time: group.timeSlotDisplay, notes: group.notes || "", room: room || null,
+    members, gradesVisible: showGrades, total: active.length, graded: showGrades ? active.filter(member => member.grade).length : null,
+    canEdit: user.role === "super_admin" && round.status !== "finalized" };
 }
 
 async function updateNotes(round, session, by, groupId, notes) {

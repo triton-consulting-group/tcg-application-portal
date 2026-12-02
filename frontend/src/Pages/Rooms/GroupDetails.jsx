@@ -2,9 +2,10 @@ import React, { useState } from "react";
 import { displayError } from "./roomApi";
 
 export default function GroupDetails({ group, saveNotes }) {
-  const [notes, setNotes] = useState(group.notes);
+  const [notes, setNotes] = useState(group.notes ?? "");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const showGrades = group.gradesVisible !== false;
   const save = async event => {
     event.preventDefault();
     setSaving(true);
@@ -19,10 +20,10 @@ export default function GroupDetails({ group, saveNotes }) {
     {group.room?.notes && <p>Room notes: {group.room.notes}</p>}
     <p>Casers: {group.room?.casers?.join(", ") || "None assigned"}</p>
     <h2>Members</h2>
-    <p>{group.graded} of {group.members.length} graded</p>
+    {showGrades && <p>{group.graded} of {group.total ?? group.members.length} graded</p>}
     <ul className="room-members">{group.members.map(member => <li key={member.applicationId || member.name}>
       {member.applicationId ? <a href={'/associate?cycle=' + encodeURIComponent(group.cycle) + '&application=' + encodeURIComponent(member.applicationId)}>{member.name}</a> : member.name}
-      <span>{[member.year, member.track].filter(Boolean).join(" · ")}</span><strong>{member.grade || "Not graded"}</strong>
+      <span>{[member.year, member.track].filter(Boolean).join(" · ")}</span>{member.cancelled ? <strong>Cancelled</strong> : showGrades && <strong>{member.grade || "Not graded"}</strong>}
     </li>)}</ul>
     <h2>Group notes</h2>
     {group.canEdit ? <form onSubmit={save}><label>Notes<textarea maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></label>

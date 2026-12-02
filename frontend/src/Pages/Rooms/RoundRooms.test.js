@@ -38,3 +38,14 @@ test("read-only board shows details without editing controls", () => {
   expect(screen.getByRole("link", { name: "Tech-A-1" })).toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+test("a caser who is no longer an active admin can still be unchecked and removed", async () => {
+  roomRequest.mockResolvedValueOnce({});
+  const rooms = [{ ...data.rooms[0], casers: ["gone@example.test"] }];
+  render(<RoundRooms data={{ ...data, rooms }} reload={async () => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign casers" }));
+  const gone = screen.getByRole("checkbox", { name: /gone@example.test \(no longer an active admin\)/ });
+  expect(gone).toBeChecked();
+  fireEvent.click(gone);
+  fireEvent.click(screen.getByRole("button", { name: "Save casers" }));
+  await waitFor(() => expect(roomRequest).toHaveBeenLastCalledWith("put", "/round/rooms/r/casers", { casers: [] }));
+});

@@ -25,7 +25,11 @@ function CaserPicker({ room, rooms, admins, onSave, busy }) {
   const [search, setSearch] = useState("");
   return <form onSubmit={e => { e.preventDefault(); onSave(selected); }}>
     <label>Find casers<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
-    <div className="caser-list">{admins.filter(a => (a.name + " " + a.email).toLowerCase().includes(search.trim().toLowerCase())).map(admin => {
+    <div className="caser-list">{room.casers.filter(email => !admins.some(admin => admin.email === email)).map(email =>
+      <label key={email}><input type="checkbox" checked={selected.includes(email)} onChange={e =>
+        setSelected(prev => e.target.checked ? [...prev, email] : prev.filter(item => item !== email))} />
+        {email} (no longer an active admin)</label>)}
+      {admins.filter(a => (a.name + " " + a.email).toLowerCase().includes(search.trim().toLowerCase())).map(admin => {
       const booked = rooms.filter(r => r._id !== room._id && r.timeSlot === room.timeSlot && r.casers.includes(admin.email));
       return <label key={admin.email}><input type="checkbox" checked={selected.includes(admin.email)} onChange={e =>
         setSelected(prev => e.target.checked ? [...prev, admin.email] : prev.filter(email => email !== admin.email))} />

@@ -31,7 +31,10 @@ const loadRound = async (req, res, next) => {
     req.round = mongoose.isObjectIdOrHexString(id) && await RecruitmentRound.findById(id);
     if (!req.round) return res.status(404).json({ error: "Round not found." });
     next();
-  } catch (err) { next(err); }
+  } catch (err) {
+    console.error("Round lookup failed:", err);
+    res.status(500).json({ error: "Unable to load or update the room schedule." });
+  }
 };
 
 const write = fn => [requireAdminAuth, requireSuperAdmin, loadSettings, loadRound, handle(req => withRoundTransaction(req.round._id,
@@ -40,7 +43,7 @@ router.get("/:roundId/rooms", requireAdminAuth, loadSettings, loadRound, handle(
 router.post("/:roundId/rooms", ...write((round, session, by, req) => rooms.saveRoom(round, session, by, req.body, undefined, req.portalSettings.caseNight)));
 router.patch("/:roundId/rooms/:roomId", ...write((round, session, by, req) => rooms.saveRoom(round, session, by, req.body, req.params.roomId, req.portalSettings.caseNight)));
 router.delete("/:roundId/rooms/:roomId", ...write((round, session, by, req) => rooms.deleteRoom(round, session, by, req.params.roomId)));
-router.put("/:roundId/rooms/:roomId/casers", ...write((round, session, by, req) => rooms.assignCasers(round, session, by, req.params.roomId, req.body)));
+router.put("/:roundId/rooms/:roomId/casers", ...write((round, session, by, req) => rooms.assignCasers(round, session, by, req.params.roomId, req.body, req.portalSettings.caseNight)));
 router.get("/:roundId/my-rooms", requireAdminAuth, loadRound, handle(req => Room.find({ roundId: req.round._id, cycle: req.round.cycle,
   casers: req.verifiedEmail.toLowerCase() }).sort({ timeSlot: 1, location: 1 }).lean()));
 router.put("/:roundId/groups/:groupId/room", ...write((round, session, by, req) => {
@@ -49,6 +52,6 @@ router.put("/:roundId/groups/:groupId/room", ...write((round, session, by, req) 
 }));
 router.get("/:roundId/auto-placement", requireAdminAuth, requireSuperAdmin, loadRound, handle(req => rooms.autoPlacement(req.round, null)));
 router.post("/:roundId/auto-placement", ...write((round, session, by, req) => rooms.autoPlacement(round, session, by, req.body.fingerprint)));
-router.get("/:roundId/groups/:groupId", requireAdminAuth, loadRound, handle(req => rooms.groupDetail(req.round, req.params.groupId, req.admin)));
+router.get("/:roundId/groups/:groupId", requireAdminAuth, loadRound, handle(req => rooms.groupDetail(req.round, req.params.groupId, req.admin, req.verifiedEmail)));
 router.patch("/:roundId/groups/:groupId", ...write((round, session, by, req) => rooms.updateNotes(round, session, by, req.params.groupId, req.body.notes)));
 module.exports = router;

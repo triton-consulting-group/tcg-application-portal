@@ -9,7 +9,8 @@ export default function RoomsPage() {
   const { roundId } = useParams();
   const { data, error, load } = useBoardData("/" + roundId + "/rooms");
   return <main className="room-board"><a href="/associate">Associate portal</a>
-    {error ? <p role="alert">{error}</p> : data ? <RoundRooms key={data.round._id} data={data} reload={load} /> : <p>Loading rooms…</p>}
+    {error && <p role="alert">{error}</p>}
+    {data ? <RoundRooms key={data.round._id} data={data} reload={load} /> : !error && <p>Loading rooms…</p>}
     {data && <RoundExports round={data.round} />}
   </main>;
 }
