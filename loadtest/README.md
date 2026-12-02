@@ -29,7 +29,7 @@ Terminal 2:
 | `npm run review` | 30 admins working through 700 seeded applications, exactly like the dashboard does |
 | `node run.js review --shared-ip` | The same with every admin behind one IP (the board reviewing together on one network) |
 | `node run.js review --legacy-refetch` | The pre-fix dashboard, which re-downloaded every application after each status change |
-| `npm run grading` | Case Night: 30 casers grading 200 applicants in their rooms at once (needs the grading backend, below) |
+| `npm run grading` | Case Night: 30 casers grading 200 applicants in their rooms at once |
 | `node run.js grading --shared-ip` | The same with every caser behind one IP |
 
 Each run creates fresh test users (tokens last 1 hour) and fresh data, then prints a report and saves it to `.tmp/results/`. Tunables: `RATE` and `HOLD` (rush), `DURATION` (review), `GRADE_PACE` and `GRADED_APPLICANTS` (grading), `APPLICANTS`, `ADMINS`, `RESUME_KB` / `TRANSCRIPT_KB` / `IMAGE_KB`, `REVIEW_STATUS_CHANGES` (weekly projection, default 6000).
@@ -38,23 +38,7 @@ Each run creates fresh test users (tokens last 1 hour) and fresh data, then prin
 
 ## Grading scenario
 
-Grading is not on `main` yet. Until it is, point the tests at a copy of a branch that has it (pull request #126), from the main project folder:
-
-```bash
-git worktree add --detach ../tcg-grading origin/feature/ss-recruitment-workflow
-(cd ../tcg-grading/backend && npm ci)
-```
-
-Then set `LOADTEST_BACKEND_DIR` when starting the stack **and** when running the test:
-
-```bash
-cd loadtest
-export LOADTEST_BACKEND_DIR="$PWD/../../tcg-grading/backend"   # set in both terminals
-npm run stack      # terminal 1
-npm run grading    # terminal 2
-```
-
-Once the grading code is on `main`, skip the setup and leave `LOADTEST_BACKEND_DIR` unset.
+Grading is on `main`, so no extra setup is needed. Start the stack and run `npm run grading` as above. To test a different copy of the backend, set `LOADTEST_BACKEND_DIR` to its `backend/` folder in both terminals.
 
 Each caser loads their rooms, opens each group, grades every applicant (about 1 in 8 is corrected), reloads the group to confirm the grades are still there, and then tries to grade another room's applicant, which must be refused. After the run, the database is checked: every applicant has exactly one saved grade matching the caser's final answer.
 
