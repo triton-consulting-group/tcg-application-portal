@@ -6,6 +6,7 @@ const Evaluation = require("../models/Evaluation");
 const CaseGroupEditLog = require("../models/CaseGroupEditLog");
 const config = require("../config/caseNightConfig");
 const { httpError } = require("./recruitmentRounds");
+const { summarizeGrades } = require("./gradeProgress");
 
 const sameId = (a, b) => String(a) === String(b);
 const scope = (round) => ({ cycle: round.cycle, roundId: round._id });
@@ -162,22 +163,31 @@ async function autoPlacement(round, session, by, fingerprint) {
   return plan;
 }
 
-async function groupDetail(round, groupId, user) {
+// Grade visibility mirrors routes/grades.js: board sees all results, an assigned caser sees
+// what summarizeGrades allows (others' votes hidden until they vote), anyone else sees none.
+async function groupDetail(round, groupId, user, { viewerEmail = "" } = {}) {
   const group = await Group.findOne({ ...scope(round), _id: groupId })
     .populate({ path: "members.applicationId", select: "fullName studentYear candidateType", match: { cycle: round.cycle } }).lean();
   if (!group) throw httpError(404, "Group not found in this round.");
   const [room, grades] = await Promise.all([
     group.roomId && Room.findOne({ ...scope(round), _id: group.roomId }).select("location notes casers").lean(),
-    Evaluation.find({ ...scope(round), groupId: group._id }).select("applicationId result").lean()
+    Evaluation.find({ ...scope(round), groupId: group._id }).select("applicationId evaluator result").lean()
   ]);
+  const email = String(viewerEmail || "").toLowerCase();
+  const canSeeAll = user.role === "super_admin";
+  const assigned = !!email && (room?.casers || []).some(caser => String(caser).toLowerCase() === email);
+  const visible = canSeeAll || assigned;
   const members = group.members.map(member => {
     const application = member.applicationId;
-    const results = [...new Set(grades.filter(grade => application && sameId(grade.applicationId, application._id)).map(grade => grade.result))];
-    return { applicationId: application?._id, name: application?.fullName || member.applicantName, year: application?.studentYear,
-      track: application?.candidateType || group.candidateType, grade: results.length > 1 ? "Split decision" : results[0] || null };
+    const base = { applicationId: application?._id, name: application?.fullName || member.applicantName, year: application?.studentYear,
+      track: application?.candidateType || group.candidateType };
+    if (!visible) return base;
+    const votes = grades.filter(grade => application && sameId(grade.applicationId, application._id));
+    const { counts, split } = summarizeGrades(votes, { viewerEmail: email, canSeeAll });
+    return { ...base, grade: split ? "Split decision" : counts?.Pass ? "Pass" : counts?.Fail ? "Fail" : null };
   });
   return { id: group._id, name: group.groupId, cycle: round.cycle, time: group.timeSlotDisplay, notes: group.notes, room: room || null,
-    members, graded: members.filter(member => member.grade).length, canEdit: user.role === "super_admin" && round.status !== "finalized" };
+    members, ...(visible ? { graded: members.filter(member => member.grade).length } : {}), canEdit: user.role === "super_admin" && round.status !== "finalized" };
 }
 
 async function updateNotes(round, session, by, groupId, notes) {

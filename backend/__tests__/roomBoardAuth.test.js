@@ -30,6 +30,7 @@ test("only admins can read the board and details", async () => {
   expect((await request(null, "GET", "/groups/" + id)).status).toBe(403);
   expect(await (await request("admin", "GET", "/rooms")).json()).toMatchObject({ rooms: [] });
   expect(await (await request("admin", "GET", "/groups/" + id)).json()).toMatchObject({ graded: 0 });
+  expect(service.groupDetail.mock.calls[0][3]).toEqual({ viewerEmail: "test@example.test" });
 });
 test.each([["POST", "/rooms"], ["PATCH", "/rooms/" + id], ["DELETE", "/rooms/" + id],
   ["PUT", "/rooms/" + id + "/casers"], ["PUT", "/groups/" + id + "/room"], ["PATCH", "/groups/" + id],

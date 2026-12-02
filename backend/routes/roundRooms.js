@@ -49,6 +49,6 @@ router.put("/:roundId/groups/:groupId/room", ...write((round, session, by, req) 
 }));
 router.get("/:roundId/auto-placement", requireAdminAuth, requireSuperAdmin, loadRound, handle(req => rooms.autoPlacement(req.round, null)));
 router.post("/:roundId/auto-placement", ...write((round, session, by, req) => rooms.autoPlacement(round, session, by, req.body.fingerprint)));
-router.get("/:roundId/groups/:groupId", requireAdminAuth, loadRound, handle(req => rooms.groupDetail(req.round, req.params.groupId, req.admin)));
+router.get("/:roundId/groups/:groupId", requireAdminAuth, loadRound, handle(req => rooms.groupDetail(req.round, req.params.groupId, req.admin, { viewerEmail: req.verifiedEmail })));
 router.patch("/:roundId/groups/:groupId", ...write((round, session, by, req) => rooms.updateNotes(round, session, by, req.params.groupId, req.body.notes)));
 module.exports = router;

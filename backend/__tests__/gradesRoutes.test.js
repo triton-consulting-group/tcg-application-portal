@@ -104,3 +104,12 @@ test("a room grader cannot read another room's evaluation", async () => {
   Room.exists.mockResolvedValue(false);
   expect((await call(`/${appId}/mine`)).status).toBe(403);
 });
+test("progress selects the Room casers field and treats a listed admin as assigned", async () => {
+  Admin.findOne.mockResolvedValue({ email: me, role: "admin", permissions: { canGrade: true } });
+  const select = jest.fn();
+  Room.find.mockReturnValue({ select(fields) { select(fields); return { lean: async () => [{ _id: roomId, casers: [me] }] }; } });
+  const res = await call("/progress");
+  expect(res.status).toBe(200);
+  expect(select).toHaveBeenCalledWith("casers");
+  expect((await res.json()).applicants).toHaveLength(1);
+});

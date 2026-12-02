@@ -38,7 +38,7 @@ const loadSnapshot = async cycle => {
   const [applications, evaluations, rooms] = await Promise.all([
     Application.find({ cycle, _id: { $in: ids } }).select("fullName candidateType status").sort({ fullName: 1 }).lean(),
     Evaluation.find({ cycle, roundId: { $in: roundIds } }).select("applicationId roundId groupId evaluator result").lean(),
-    Room.find({ cycle, roundId: { $in: roundIds } }).select("casters").lean()
+    Room.find({ cycle, roundId: { $in: roundIds } }).select("casers").lean()
   ]);
   return { generatedAt: new Date().toISOString(), rounds, groups, applications, evaluations, rooms };
 };

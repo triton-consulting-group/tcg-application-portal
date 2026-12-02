@@ -61,3 +61,42 @@ test("placing a group rejects different-slot rooms and asks before filling a roo
   await service.placeGroup(round, session, by, "g1", { roomId: "r1", confirmWarnings: true });
   expect(group.roomId).toBe("r1");
 });
+
+describe("groupDetail grade visibility", () => {
+  const Application = require("../models/Application");
+  const Evaluation = require("../models/Evaluation");
+  const chain = rows => ({ populate() { return this; }, select() { return this; }, lean: async () => rows });
+  const app1 = { _id: "a1", fullName: "One", studentYear: "2nd", candidateType: "Tech" };
+  const setup = casers => {
+    jest.spyOn(Group, "findOne").mockReturnValue(chain({ _id: "g1", groupId: "Tech-A-1", roomId: "r1", cycle: "test", members: [{ applicationId: app1 }] }));
+    jest.spyOn(Room, "findOne").mockReturnValue(chain({ location: "Hall", casers }));
+    jest.spyOn(Evaluation, "find").mockReturnValue(chain([
+      { applicationId: "a1", evaluator: "other@example.test", result: "Pass" },
+      { applicationId: "a1", evaluator: "third@example.test", result: "Fail" }]));
+  };
+  test("board sees every result", async () => {
+    setup([]);
+    const d = await service.groupDetail(round, "g1", { role: "super_admin" }, { viewerEmail: "board@example.test" });
+    expect(d.members[0].grade).toBe("Split decision");
+    expect(d.graded).toBe(1);
+  });
+  test("assigned caser sees no results before voting", async () => {
+    setup(["Me@example.test"]);
+    const d = await service.groupDetail(round, "g1", { role: "admin" }, { viewerEmail: "me@example.test" });
+    expect(d.members[0].grade).toBeNull();
+    expect(d.graded).toBe(0);
+  });
+  test("assigned caser sees results after voting", async () => {
+    setup(["me@example.test"]);
+    Evaluation.find.mockReturnValue(chain([{ applicationId: "a1", evaluator: "me@example.test", result: "Pass" }]));
+    const d = await service.groupDetail(round, "g1", { role: "admin" }, { viewerEmail: "me@example.test" });
+    expect(d.members[0].grade).toBe("Pass");
+  });
+  test("non-assigned non-board admin gets no per-member results", async () => {
+    setup(["someone@example.test"]);
+    const d = await service.groupDetail(round, "g1", { role: "admin" }, { viewerEmail: "me@example.test" });
+    expect(d.members[0]).not.toHaveProperty("grade");
+    expect(d).not.toHaveProperty("graded");
+    expect(d.members[0]).toMatchObject({ name: "One", year: "2nd", track: "Tech" });
+  });
+});
