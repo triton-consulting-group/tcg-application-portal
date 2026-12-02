@@ -12,7 +12,7 @@ jest.mock("../config/adminAuth", () => ({ getAdminAuthHeaders: async () => ({ Au
 
 beforeEach(() => {
   jest.resetAllMocks();
-  axios.get.mockImplementation(async (url) => ({ data: url.endsWith("/case-night-config") ? { slots: {} } : [] }));
+  axios.get.mockImplementation(async (url) => ({ data: url.endsWith("/cycles") ? { activeCycle: "2026-fall", cycles: ["2026-fall"] } : url.endsWith("/case-night-config") ? { slots: {} } : [] }));
 });
 
 function renderAs(user) {
@@ -56,7 +56,7 @@ test("authorized admins still reach the dashboard", async () => {
   renderAs({ email: "admin@local.test" });
   expect(await screen.findByRole("heading", { name: "Triton Consulting Group - Associate Portal" })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Associate Login" })).not.toBeInTheDocument();
-  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/applications\/all$/), { headers: { Authorization: "Bearer test-token" } });
+  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/applications\/summaries$/), { headers: { Authorization: "Bearer test-token" }, params: { cycle: "2026-fall" } });
 });
 
 test("an authorized admin's data-loading error remains visible", async () => {

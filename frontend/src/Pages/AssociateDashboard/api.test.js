@@ -63,13 +63,13 @@ test("file paths are encoded and successful responses return the signed URL", as
   });
 });
 
-test("empty file paths avoid requests and failed lookups retain the original fallback", async () => {
+test("empty file paths avoid requests and failed lookups do not expose a raw private file URL", async () => {
   await expect(getFileUrl(null)).resolves.toBe("");
   expect(axios.get).not.toHaveBeenCalled();
   const log = jest.spyOn(console, "error").mockImplementation(() => {});
   try {
     axios.get.mockRejectedValue(new Error("Unavailable"));
-    await expect(getFileUrl("original.pdf")).resolves.toBe("original.pdf");
+    await expect(getFileUrl("original.pdf")).resolves.toBe("");
   } finally {
     log.mockRestore();
   }

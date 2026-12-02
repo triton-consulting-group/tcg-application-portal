@@ -14,7 +14,7 @@ beforeEach(() => {
   axios.post.mockResolvedValue({ data: { isAdmin: true, admin: { role: 'super_admin', name: 'Test Admin', permissions: {} } } });
   axios.get.mockImplementation(async (url, options) => {
     if (url.endsWith('/cycles')) return { data: { activeCycle: '2027-winter', cycles: ['2027-winter', '2026-fall'] } };
-    if (url.endsWith('/all')) return { data: [{ _id: '1', cycle: options.params.cycle, fullName: options.params.cycle === '2027-winter' ? 'Winter Applicant' : 'Fall Applicant', email: 'synthetic@ucsd.edu', status: 'Under Review', reason: 'Synthetic reason', major: 'Economics', studentYear: '2nd', candidateType: 'Tech', appliedBefore: 'No' }] };
+    if (url.endsWith('/summaries')) return { data: [{ _id: '1', cycle: options.params.cycle, fullName: options.params.cycle === '2027-winter' ? 'Winter Applicant' : 'Fall Applicant', email: 'synthetic@ucsd.edu', status: 'Under Review', reason: 'Synthetic reason', major: 'Economics', studentYear: '2nd', candidateType: 'Tech', appliedBefore: 'No' }] };
     return { data: {} };
   });
 });
@@ -25,7 +25,7 @@ test('starts on the server active cycle and switches the board list to a histori
   fireEvent.change(screen.getByLabelText('Recruitment cycle'), { target: { value: '2026-fall' } });
   expect(await screen.findByText('Fall Applicant')).toBeInTheDocument();
   expect(screen.queryByText('Winter Applicant')).not.toBeInTheDocument();
-  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/all$/), expect.objectContaining({ params: { cycle: '2026-fall' } }));
+  expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/summaries$/), expect.objectContaining({ params: { cycle: '2026-fall' } }));
   fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
   await waitFor(() => expect(screen.getByText('Fall Applicant')).toBeInTheDocument());
   expect(axios.get.mock.calls.at(-1)[1].params.cycle).toBe('2026-fall');

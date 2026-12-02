@@ -1,5 +1,5 @@
 const fields = ["_id", "cycle", "email", "fullName", "phoneNumber", "studentYear", "major", "appliedBefore",
-  "candidateType", "status", "resume", "transcript", "image", "createdAt", "updatedAt", "emailSent", "emailSentAt", "emailError"];
+  "candidateType", "status", "resume", "transcript", "image", "createdAt", "updatedAt", "confirmationEmailSent", "confirmationEmailSentAt", "confirmationEmailError"];
 
 // Mutation/detail responses contain full records. Project them before putting
 // them in the list so one edit cannot undo lightweight loading.

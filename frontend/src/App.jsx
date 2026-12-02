@@ -1,21 +1,21 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import { Provider } from "./components/ui/provider";
 import Navbar from "./components/ui/Navbar";
 import GoogleRedirectReturn from "./Pages/Home/GoogleRedirectReturn";
 import Footer from "./components/ui/Footer";
 import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
 import HomePage from "./Pages/Home/Homepage";
-import ApplicationPage from "./Pages/ApplicationPage";
-import AssociatePage from "./Pages/AssociatePage";
+const ApplicationPage = lazy(() => import("./Pages/ApplicationPage"));
+const AssociatePage = lazy(() => import("./Pages/AssociatePage"));
 import ApplicationSubmitted from "./Pages/ApplicationComponents/ApplicationSubmitted";
-import ApplicationViewEdit from "./Pages/ApplicationComponents/ApplicationViewEdit";
-import PortalSettingsPage from "./Pages/PortalSettings/PortalSettingsPage";
-import AdminManagementPage from "./Pages/AdminManagementPage";
+const ApplicationViewEdit = lazy(() => import("./Pages/ApplicationComponents/ApplicationViewEdit"));
+const PortalSettingsPage = lazy(() => import("./Pages/PortalSettings/PortalSettingsPage"));
+const AdminManagementPage = lazy(() => import("./Pages/AdminManagementPage"));
 import AdminLoginPage from "./Pages/AdminLoginPage";
-import BackupsPage from "./Pages/Backups/BackupsPage";
+const BackupsPage = lazy(() => import("./Pages/Backups/BackupsPage"));
 
-import RoomsPage from "./Pages/Rooms/RoomsPage";
-import GroupPage from "./Pages/Rooms/GroupPage";
+const RoomsPage = lazy(() => import("./Pages/Rooms/RoomsPage"));
+const GroupPage = lazy(() => import("./Pages/Rooms/GroupPage"));
 
 const App = () => {
   return (
@@ -23,7 +23,7 @@ const App = () => {
       <Router>
       <GoogleRedirectReturn />
       <Navbar /> 
-        <Routes>
+        <Suspense fallback={<p role="status">Loading portal…</p>}><Routes>
           {/* 🏠 Home Page Route */}
           <Route path="/" element={<HomePage />} />
 
@@ -55,7 +55,7 @@ const App = () => {
           {/* 404 Catch-all Route*/}
           <Route path="*" element={<h1>Page not found</h1>} />
 
-        </Routes>
+        </Routes></Suspense>
         <Footer />
       </Router>
     </Provider>

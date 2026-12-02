@@ -1,14 +1,12 @@
 import React, { useState, useMemo, useEffect } from "react";
-import axios from "axios";
-import API_BASE_URL from "../../config/api";
-import { getAdminAuthHeaders } from "../../config/adminAuth";
+import dashboardApi from "./api";
 import EmailSentBadge from "./EmailSentBadge";
+import PrivateImage from "./PrivateImage";
 
 // 🟢 **PhasesView Component**
-const PhasesView = ({ cycle, applications, setSelectedApplication, updateStatus, searchTerm, setSearchTerm, adminInfo }) => {
+const PhasesView = ({ cycle, applications, setSelectedApplication, updateStatus, searchTerm, setSearchTerm, adminInfo, techFilter, setTechFilter }) => {
   const [phaseGroup, setPhaseGroup] = useState(1);
   const [phasePages, setPhasePages] = useState({});
-  const [techFilter, setTechFilter] = useState("all"); // Tech filter state
   const [exportingPhase, setExportingPhase] = useState(null);
   const applicationsPerPhase = 10;
   const phases = useMemo(() => [
@@ -108,12 +106,7 @@ const PhasesView = ({ cycle, applications, setSelectedApplication, updateStatus,
     try {
       // Build query string with all statuses for this phase
       const statusesParam = phase.statuses.join(',');
-      const headers = await getAdminAuthHeaders();
-      const response = await axios.get(`${API_BASE_URL}/api/applications/export-by-status`, {
-        params: { statuses: statusesParam, cycle },
-        responseType: 'blob',
-        headers
-      });
+      const response = await dashboardApi.exportPhase(statusesParam, cycle);
   
       // Create download link
       const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -249,6 +242,7 @@ const PhasesView = ({ cycle, applications, setSelectedApplication, updateStatus,
           }}
         />
         <select
+          aria-label="Candidate track"
           value={techFilter}
           onChange={(e) => setTechFilter(e.target.value)}
           style={{
@@ -428,8 +422,8 @@ const PhasesView = ({ cycle, applications, setSelectedApplication, updateStatus,
                       </div>
                     )}
                     <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
-                      <img
-                        src={app.image || "/default-profile.png"}
+                      <PrivateImage
+                        file={app.image}
                         alt="Profile"
                         width="40"
                         height="40"

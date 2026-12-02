@@ -7,9 +7,9 @@ const request = async (method, path, data, config = {}) => {
   const headers = await getAdminAuthHeaders();
   const url = `${API_BASE_URL}/api${path}`;
   const options = { ...config, headers };
-  return method === "get" || method === "delete"
-    ? axios[method](url, options)
-    : axios[method](url, data, options);
+  if (method === "get") return axios.get(url, options);
+  if (method === "delete") return axios.delete(url, { ...options, ...(data ? { data } : {}) });
+  return axios[method](url, data, options);
 };
 const scoped = (cycle, config = {}) => cycle ? { ...config, params: { ...config.params, cycle } } : config;
 
@@ -23,13 +23,17 @@ const dashboardApi = {
   updateApplication: (id, data, cycle) => request("put", `/applications/${id}`, data, scoped(cycle)),
   addComment: (id, comment, cycle) => request("post", `/applications/${id}/comment`, { comment }, scoped(cycle)),
   deleteComment: (id, commentId, cycle) => request("delete", `/applications/${id}/comments/${commentId}`, undefined, scoped(cycle)),
-  exportCaseGroups: () => request("get", "/case-groups/export", undefined, { responseType: "blob" }),
-  exportPhase: (statuses) => request("get", "/applications/export-by-status", undefined, {
+  updatePhone: (id, phoneNumber, cycle) => request("patch", `/applications/${id}/phone`, { phoneNumber }, scoped(cycle)),
+  deleteApplication: (id, cycle) => request("delete", `/applications/${id}`, { confirmation: id }, scoped(cycle)),
+  getGrade: (id, cycle) => request("get", `/grades/${id}/mine`, undefined, scoped(cycle)),
+  saveGrade: (id, data, cycle) => request("put", `/grades/${id}`, data, scoped(cycle)),
+  exportCaseGroups: (cycle) => request("get", "/case-groups/export", undefined, scoped(cycle, { responseType: "blob" })),
+  exportPhase: (statuses, cycle) => request("get", "/applications/export-by-status", undefined, scoped(cycle, {
     params: { statuses }, responseType: "blob",
-  }),
+  })),
 };
 
-// Preserve the existing fallback when a signed file URL cannot be obtained.
+// Never fall back to exposing a stored private file reference.
 export const getFileUrl = async (filePath) => {
   if (!filePath) return "";
   try {
@@ -37,7 +41,7 @@ export const getFileUrl = async (filePath) => {
     return response.data.url;
   } catch (error) {
     console.error("Error getting file URL:", error);
-    return filePath;
+    return "";
   }
 };
 

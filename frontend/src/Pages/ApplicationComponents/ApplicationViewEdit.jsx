@@ -5,7 +5,7 @@ import { getAuth, onAuthStateChanged } from "firebase/auth";
 import axios from "axios";
 import RecruitmentSchedule from "./RecruitmentSchedule";
 import API_BASE_URL from "../../config/api";
-import { formatPhone, isApplicationLocked } from "../../utils/applications";
+import { formatPhone } from "../../utils/applications";
 import { getErrorMessage } from "../../utils/caseGroups";
 import { 
   Box
@@ -22,7 +22,7 @@ const getFileUrl = async (filePath) => {
     return response.data.url;
   } catch (error) {
     console.error("Error getting file URL:", error);
-    return filePath; // Fallback to original path
+    return "";
   }
 };
 
@@ -599,19 +599,19 @@ const ApplicationViewEdit = () => {
           <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "20px" }}>
             <button 
               onClick={() => setIsEditing(true)}
-              disabled={isApplicationLocked(application.status)}
+              disabled={application.canEdit === false}
               style={{
-                backgroundColor: isApplicationLocked(application.status) ? "#a0a0a0" : "#3182ce",
+                backgroundColor: application.canEdit === false ? "#a0a0a0" : "#3182ce",
                 color: "white",
                 border: "none",
                 padding: "12px 24px",
                 borderRadius: "6px",
-                cursor: isApplicationLocked(application.status) ? "not-allowed" : "pointer",
+                cursor: application.canEdit === false ? "not-allowed" : "pointer",
                 fontSize: "16px",
                 width: "100%"
               }}
             >
-              {isApplicationLocked(application.status) ? "Application Locked" : "Edit Application"}
+              {application.canEdit === false ? "Application Locked" : "Edit Application"}
             </button>
             
             <button 

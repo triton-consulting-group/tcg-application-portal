@@ -1,3 +1,4 @@
+jest.mock("../PortalSettings/usePortalSettings", () => ({ __esModule: true, default: () => ({ settings: { wording: {}, caseNight: { slots: {} } }, error: "" }) }));
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axios from "axios";

@@ -1,10 +1,8 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
-import axios from "axios";
 import "./associatePage.css";
-import { onAuthStateChanged, signInWithPopup } from "firebase/auth";
-import { auth, provider, getSignInErrorMessage } from "./Home/firebaseConfig";
-import API_BASE_URL from "../config/api";
-import { getAdminAuthHeaders } from "../config/adminAuth";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, getSignInErrorMessage } from "./Home/firebaseConfig";
+import { startGoogleSignIn } from "./Home/googleSignIn";
 import { replaceApplication } from "../utils/applications";
 import dashboardApi from "./AssociateDashboard/api";
 import { replaceSummary, toApplicationSummary } from "./AssociateDashboard/summary";
@@ -42,6 +40,7 @@ const AssociatePage = () => {
   }, []);
   const { selection, open: openDetail, close: closeDetail, replace: replaceDetail, updateComments } = useApplicationDetail(onDetailLoaded, selectedCycleRef);
   const [searchTerm, setSearchTerm] = useState("");
+  const [techFilter, setTechFilter] = useState("all");
   const [sortConfig, setSortConfig] = useState({
     key: null,
     direction: "ascending",
@@ -135,7 +134,7 @@ const AssociatePage = () => {
     setSignInError(null);
     try {
       // The auth listener above checks permissions before showing the dashboard.
-      await signInWithPopup(auth, provider);
+      await startGoogleSignIn("associate");
     } catch (error) {
       setSignInError(getSignInErrorMessage(error));
     } finally {
@@ -147,7 +146,7 @@ const AssociatePage = () => {
   useEffect(() => {
     const fetchCaseNightConfig = async () => {
       try {
-        const response = await axios.get(`${API_BASE_URL}/api/applications/case-night-config`);
+        const response = await dashboardApi.getCaseNightConfig();
         setCaseNightConfig(response.data);
       } catch (error) {
         console.error("Error fetching case night config:", error);
@@ -195,11 +194,12 @@ const AssociatePage = () => {
   const filteredApplications = useMemo(() => {
     const lowerSearchTerm = searchTerm.toLowerCase();
     return sortedApplications.filter((app) =>
+      (techFilter === "all" || app.candidateType === (techFilter === "tech" ? "Tech" : "Non-Tech")) &&
       ["fullName", "major", "email"].some((key) =>
         app[key]?.toLowerCase().includes(lowerSearchTerm)
       )
     );
-  }, [searchTerm, sortedApplications]);
+  }, [searchTerm, sortedApplications, techFilter]);
 
   // Pagination logic
   const indexOfLastApplication = currentPage * applicationsPerPage;
@@ -210,7 +210,7 @@ const AssociatePage = () => {
   // Reset to first page when search term changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm]);
+  }, [searchTerm, techFilter]);
 
   const handlePageChange = (pageNumber) => {
     setCurrentPage(pageNumber);
@@ -219,12 +219,7 @@ const AssociatePage = () => {
   const handleExportCaseGroups = async () => {
     setExporting(true);
     try {
-      const headers = await getAdminAuthHeaders();
-      const response = await axios.get(`${API_BASE_URL}/api/case-groups/export`, {
-        responseType: 'blob',
-        params: { cycle: selectedCycle },
-        headers
-      });
+      const response = await dashboardApi.exportCaseGroups(selectedCycle);
 
       // Create download link
       const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -248,12 +243,7 @@ const AssociatePage = () => {
   const handleExportAll = async () => {
     setExportingAll(true);
     try {
-      const headers = await getAdminAuthHeaders();
-      const response = await axios.get(`${API_BASE_URL}/api/applications/export-by-status`, {
-        params: { statuses: ALL_STATUSES.join(','), cycle: selectedCycle },
-        responseType: 'blob',
-        headers
-      });
+      const response = await dashboardApi.exportPhase(ALL_STATUSES.join(','), selectedCycle);
 
       // Create download link
       const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -522,6 +512,8 @@ const AssociatePage = () => {
             applicationsPerPage={applicationsPerPage}
             onPageChange={handlePageChange}
             adminInfo={adminInfo}
+            techFilter={techFilter}
+            setTechFilter={setTechFilter}
           />
         ) : selectedTab === 1 ? (
           <PhasesView
@@ -531,6 +523,8 @@ const AssociatePage = () => {
             updateStatus={updateStatus}
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
+            techFilter={techFilter}
+            setTechFilter={setTechFilter}
             adminInfo={adminInfo}
           />
         ) : (

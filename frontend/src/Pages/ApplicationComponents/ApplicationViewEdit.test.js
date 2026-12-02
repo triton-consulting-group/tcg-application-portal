@@ -1,3 +1,4 @@
+jest.mock("../PortalSettings/usePortalSettings", () => ({ __esModule: true, default: () => ({ settings: { wording: {}, caseNight: { slots: {} } }, error: "" }) }));
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import axios from "axios";
@@ -68,7 +69,7 @@ const renderPage = () => render(<ApplicationViewEdit />);
 // Opens the edit form and submits it
 const submitEdit = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Edit Application" }));
-  fireEvent.click(screen.getByRole("button", { name: "Update Application" }));
+  fireEvent.submit(screen.getByRole("button", { name: "Update Application" }).closest("form"));
 };
 
 beforeEach(() => {

@@ -16,6 +16,8 @@ async function destination(intent, user) {
     case "home": return "/";
     case "apply": return `/application?email=${encodeURIComponent(user.email)}`;
     case "view": return `/application/view?email=${encodeURIComponent(user.email)}`;
+    case "associate": return "/associate";
+    case "settings": return "/admin/settings";
     case "admin": {
       const headers = { Authorization: `Bearer ${await user.getIdToken()}` };
       const response = await axios.post(`${API_BASE_URL}/api/admin/check`, { email: user.email }, {

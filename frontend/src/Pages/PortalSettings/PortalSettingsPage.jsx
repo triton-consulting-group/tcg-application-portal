@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { onAuthStateChanged, signInWithPopup } from "firebase/auth";
-import { auth, provider, getSignInErrorMessage } from "../Home/firebaseConfig";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth, getSignInErrorMessage } from "../Home/firebaseConfig";
+import { startGoogleSignIn } from "../Home/googleSignIn";
 import { readSettings, saveSettings } from "./api";
 import "./portalSettings.css";
 
@@ -78,7 +79,7 @@ export default function PortalSettingsPage() {
   const signIn = async () => {
     setSigningIn(true);
     setError("");
-    try { await signInWithPopup(auth, provider); }
+    try { await startGoogleSignIn("settings"); }
     catch (failure) { setError(getSignInErrorMessage(failure)); }
     finally { setSigningIn(false); }
   };
@@ -95,13 +96,16 @@ export default function PortalSettingsPage() {
 
   return <main className="portal-settings">
     <header><h1>Portal settings</h1><Link to="/associate" onClick={event => { if (dirty && !window.confirm("Discard unsaved settings?")) event.preventDefault(); }}>Back to Associate Portal</Link></header>
-    <p>Configure the current portal. The cycle display name does not change which applications belong to a recruitment cycle.</p>
+    <p>The active cycle controls new submissions and applicants' views. Historical applications remain in their original cycle.</p>
     {error && <p role="alert" className="settings-error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {loading ? <p role="status">Loading settings…</p> : <>
       <button type="button" disabled={busy} onClick={() => { if (!dirty || window.confirm("Discard unsaved settings and reload?")) load(generation.current); }}>Reload saved settings</button>
       {values && <form onSubmit={save}><fieldset disabled={busy}>
-        <section><h2>Recruitment</h2>{field("Cycle display name", ["cycleName"], values.cycleName, 100)}</section>
+        <section><h2>Recruitment</h2>
+          {field("Active cycle ID", ["activeCycle"], values.activeCycle || "2026-fall", 64)}
+          <p>Use a stable lowercase ID such as 2027-winter. Changing the display name does not move existing records.</p>
+          {field("Cycle display name", ["cycleName"], values.cycleName, 100)}</section>
         <section><h2>Application dates</h2>
           <label className="settings-check"><input type="checkbox" checked={values.window.isActive} onChange={event => change(["window", "isActive"], event.target.checked)} />Enforce the application window</label>
           <p>Enter dates with a timezone, for example 2026-10-08T23:59:00-07:00. Pacific time is shown below each date. Disabling enforcement allows submissions outside these dates.</p>

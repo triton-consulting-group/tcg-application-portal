@@ -1,7 +1,4 @@
 import React, { useState, useEffect, useRef } from "react";
-import axios from "axios";
-import API_BASE_URL from "../../config/api";
-import { getAdminAuthHeaders } from "../../config/adminAuth";
 import { formatPhone } from "../../utils/applications";
 import { ROUND_LABELS, roundForStatus } from ".././ApplicationComponents/ProgressBoard";
 import EmailSentBadge from "./EmailSentBadge";
@@ -44,22 +41,20 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
     let cancelled = false;
     (async () => {
       try {
-        const headers = await getAdminAuthHeaders();
-        const response = await axios.get(`${API_BASE_URL}/api/grades/${application._id}/mine`, { headers });
+        const response = await dashboardApi.getGrade(application._id, cycle);
         if (!cancelled) setMyGrade(response.data);
       } catch (error) {
         console.error("Error loading your grade:", error);
       }
     })();
     return () => { cancelled = true; };
-  }, [application._id, gradeRound]);
+  }, [application._id, gradeRound, cycle]);
 
   const handleGrade = async (decision) => {
     setSavingGrade(true);
     try {
-      const headers = await getAdminAuthHeaders();
       // Sending the round shown here lets the server refuse if the applicant has moved rounds
-      const response = await axios.put(`${API_BASE_URL}/api/grades/${application._id}`, { decision, round: gradeRound }, { headers });
+      const response = await dashboardApi.saveGrade(application._id, { decision, round: gradeRound }, cycle);
       setMyGrade(response.data);
       onGraded?.();
     } catch (error) {
@@ -94,7 +89,7 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
     if (!newComment.trim()) return;
 
     // Check if admin has permission to add comments
-    if (!adminInfo?.permissions?.canAddComments) {
+    if (adminInfo?.role !== "super_admin" && !adminInfo?.permissions?.canAddComments) {
       alert("❌ You don't have permission to add comments.");
       return;
     }
@@ -102,12 +97,7 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
     setIsSubmittingComment(true);
 
     try {
-      const authHeaders = await getAdminAuthHeaders();
-      const response = await axios.post(`${API_BASE_URL}/api/applications/${application._id}/comment?cycle=${encodeURIComponent(application.cycle)}`, {
-        comment: newComment
-      }, {
-        headers: authHeaders
-      });
+      const response = await dashboardApi.addComment(application._id, newComment, cycle);
 
       if (response.data) {
         applyCommentsUpdate(prev => [...prev, response.data.comment]);
@@ -130,10 +120,7 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
 
     setDeletingCommentIds(prev => [...prev, commentId]);
     try {
-      const authHeaders = await getAdminAuthHeaders();
-      await axios.delete(`${API_BASE_URL}/api/applications/${application._id}/comments/${commentId}?cycle=${encodeURIComponent(application.cycle)}`, {
-        headers: authHeaders
-      });
+      await dashboardApi.deleteComment(application._id, commentId, cycle);
       applyCommentsUpdate(prev => prev.filter(c => c._id !== commentId));
     } catch (error) {
       console.error("Error deleting comment:", error);
@@ -148,12 +135,7 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
     if (input === null || input.trim() === "") return;
 
     try {
-      const authHeaders = await getAdminAuthHeaders();
-      const response = await axios.patch(`${API_BASE_URL}/api/applications/${application._id}/phone`, {
-        phoneNumber: input
-      }, {
-        headers: authHeaders, params: { cycle }
-      });
+      const response = await dashboardApi.updatePhone(application._id, input, cycle);
       onPhoneChange?.(application._id, response.data.phoneNumber);
     } catch (error) {
       console.error("Error updating phone number:", error);
@@ -162,14 +144,11 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
   };
 
   const handleDeleteApplication = async () => {
-    if (!window.confirm(`Delete ${application.fullName}'s application? This permanently removes their application, uploaded files, and case group spot. This cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${application.fullName}'s application and its uploaded files? A restricted recovery copy is kept until the retention cleanup.`)) return;
 
     setIsDeleting(true);
     try {
-      const authHeaders = await getAdminAuthHeaders();
-      await axios.delete(`${API_BASE_URL}/api/applications/${application._id}`, {
-        headers: authHeaders
-      });
+      await dashboardApi.deleteApplication(application._id, cycle);
       onDeleted?.(application._id);
     } catch (error) {
       console.error("Error deleting application:", error);
@@ -185,12 +164,13 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
         <button className="close-button" onClick={onClose}>
           ×
         </button>
-        <h2>{application.fullName}'s Application<EmailSentBadge app={application} /></h2>
+        <h2>{application.fullName}'s Application</h2>
+        <EmailSentBadge app={application} />
 
         <div style={{ display: "flex", gap: "20px", marginBottom: "20px" }}>
           <div style={{ flex: 1 }}>
             <img
-              src={imageUrl || "/default-profile.png"}
+              src={imageUrl || "/default-profile.svg"}
               alt="Profile"
               width="100"
               height="100"
@@ -272,18 +252,18 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
             </p>
 
             {/* Your grade for the current round (Case Study or Final Interview) */}
-            {gradeRound && (
+            {gradeRound && (adminInfo?.role === "super_admin" || adminInfo?.permissions?.canGrade) && (
               <div style={{ marginTop: "15px" }}>
                 <p>
                   <strong>Your Grade ({ROUND_LABELS[gradeRound]}):</strong>
                 </p>
                 <div style={{ display: "flex", gap: "8px" }}>
-                  {["Yes", "No", "Maybe"].map((decision) => (
+                  {["Pass", "Fail"].map((decision) => (
                     <button
                       key={decision}
                       type="button"
                       aria-pressed={myDecision === decision}
-                      disabled={savingGrade}
+                      disabled={savingGrade || myGrade.locked}
                       onClick={() => handleGrade(decision)}
                       style={{
                         padding: "6px 14px",
@@ -318,7 +298,7 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
                   borderRadius: "6px",
                   border: "1px solid #bbdefb"
                 }}>
-                  {application.caseNightPreferences.map((slot, index) => {
+                  {application.caseNightPreferences.map((slot) => {
                     const slotName = caseNightConfig?.slots?.[slot] || `Slot ${slot}`;
                     return (
                       <span

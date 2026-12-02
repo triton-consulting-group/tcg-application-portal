@@ -4,8 +4,8 @@ import API_BASE_URL from "../../config/api";
 import { getAdminAuthHeaders } from "../../config/adminAuth";
 
 // Mirrors backend/services/gradeProgress.js: only these statuses are graded, one round each
-const ROUND_BY_STATUS = { "Case Night - Yes": "case_study", "Final Interview - Yes": "final_interview" };
-export const ROUND_LABELS = { case_study: "Case Study", final_interview: "Final Interview" };
+const ROUND_BY_STATUS = { "Case Night - Yes": "case-night", "Final Interview - Yes": "final-interview" };
+export const ROUND_LABELS = { "case-night": "Case Night", "final-interview": "Final Interview" };
 export const roundForStatus = (status) => ROUND_BY_STATUS[status] || null;
 
 export const POLL_MS = 20000;
@@ -47,23 +47,23 @@ const badge = (text, color) => (
 
 // Live grading progress for the two graded rounds. The server redacts the breakdown and split flag
 // for applicants the viewer hasn't graded yet, so this component only renders what it's given.
-const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
+const ProgressBoard = ({ cycle, onOpenApplicant, reloadSignal }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [round, setRound] = useState("case_study");
+  const [round, setRound] = useState("case-night");
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
     try {
       const headers = await getAdminAuthHeaders();
-      const response = await axios.get(`${API_BASE_URL}/api/grades/progress`, { headers });
+      const response = await axios.get(`${API_BASE_URL}/api/grades/progress`, { headers, ...(cycle ? { params: { cycle } } : {}) });
       setData(response.data);
       setError(null);
     } catch (err) {
       setError(err.response?.data?.error || "Failed to load grading progress.");
     }
-  }, []);
+  }, [cycle]);
 
   // Load now, and again whenever a grade is saved elsewhere on the page
   useEffect(() => {
@@ -171,7 +171,7 @@ const ProgressBoard = ({ onOpenApplicant, reloadSignal }) => {
               <td>{a.myDecision || "—"}</td>
               <td>
                 {a.counts
-                  ? `Yes ${a.counts.Yes} · No ${a.counts.No} · Maybe ${a.counts.Maybe}`
+                  ? `Pass ${a.counts.Pass} · Fail ${a.counts.Fail}`
                   : <span style={{ color: "#999" }}>Hidden until you grade</span>}
               </td>
               <td>

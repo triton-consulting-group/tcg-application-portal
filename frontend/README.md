@@ -1,14 +1,19 @@
 # Website
 
-React app built with Create React App. For setup, see the [first-day setup guide](../SETUP.md). Settings are listed in [`.env.example`](.env.example).
+React app built with Vite on Node 22. For setup, see the [first-day setup guide](../SETUP.md). Public settings are listed in [`.env.example`](.env.example). Vite explicitly exposes only the listed public keys; the retired admin token is always blank.
 
 | Command | What it does |
 | --- | --- |
 | `npm start` | Development server at http://localhost:3000 |
-| `CI=true npm test -- --watchAll=false` | Tests |
+| `npm run lint` | Lint, with warnings treated as failures |
+| `npm test -- --runInBand` | Jest component, API and deep-link tests |
 | `npm run build` | Production build in `build/` |
 
 Pages are in `src/Pages/`, shared components in `src/components/` and the backend address in `src/config/api.js`. `vercel.json` sets security headers.
+
+Source files containing JSX use `.jsx`. The deployment keeps `build/` as its output directory. The development server stays on port 3000, and Firebase's same-origin `/__/auth/` proxy remains ahead of the application rewrites. Public configuration continues using `REACT_APP_*` names, so existing hosting variables remain valid. There is no environment file committed in the repository.
+
+Dependency overrides keep Firebase's unused Node gRPC dependency patched and use patched Glob/Minimatch releases in Jest. They apply only to modern Glob/Minimatch APIs; legacy consumers retain their compatible major. Remove the overrides when upstream ranges accept the fixed versions. Run lint, tests (including coverage), a build and the local browser journey after changing them.
 
 ## Google sign-in on the hosted portal
 

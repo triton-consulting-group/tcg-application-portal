@@ -18,17 +18,17 @@ const progress = (overrides = {}) => ({
   canSeeAll: false,
   generatedAt: GENERATED_AT,
   rounds: {
-    case_study: { total: 3, graded: 2, ungraded: 1, split: 1 },
-    final_interview: { total: 1, graded: 0, ungraded: 1, split: 0 }
+    "case-night": { total: 3, graded: 2, ungraded: 1, split: 1 },
+    "final-interview": { total: 1, graded: 0, ungraded: 1, split: 0 }
   },
   applicants: [
     // Graded by me, split
-    { applicationId: "a", fullName: "Ada", candidateType: "Tech", round: "case_study", gradeCount: 2, ungraded: false, myDecision: "Yes", counts: { Yes: 1, No: 0, Maybe: 1 }, split: true },
+    { applicationId: "a", fullName: "Ada", candidateType: "Tech", round: "case-night", gradeCount: 2, ungraded: false, myDecision: "Pass", counts: { Pass: 1, Fail: 1 }, split: true },
     // Not graded by me: breakdown redacted by the server
-    { applicationId: "b", fullName: "Bo", candidateType: "Non-Tech", round: "case_study", gradeCount: 2, ungraded: false, myDecision: null },
+    { applicationId: "b", fullName: "Bo", candidateType: "Non-Tech", round: "case-night", gradeCount: 2, ungraded: false, myDecision: null },
     // Ungraded
-    { applicationId: "c", fullName: "Cy", candidateType: "Tech", round: "case_study", gradeCount: 1, ungraded: true, myDecision: null },
-    { applicationId: "d", fullName: "Di", candidateType: "Tech", round: "final_interview", gradeCount: 0, ungraded: true, myDecision: null }
+    { applicationId: "c", fullName: "Cy", candidateType: "Tech", round: "case-night", gradeCount: 1, ungraded: true, myDecision: null },
+    { applicationId: "d", fullName: "Di", candidateType: "Tech", round: "final-interview", gradeCount: 0, ungraded: true, myDecision: null }
   ],
   ...overrides
 });
@@ -46,13 +46,13 @@ afterEach(() => {
 });
 
 test("matches the backend's round mapping", () => {
-  expect(roundForStatus("Case Night - Yes")).toBe("case_study");
-  expect(roundForStatus("Final Interview - Yes")).toBe("final_interview");
+  expect(roundForStatus("Case Night - Yes")).toBe("case-night");
+  expect(roundForStatus("Final Interview - Yes")).toBe("final-interview");
   expect(roundForStatus("Final Interview - Maybe")).toBeNull();
   expect(roundForStatus("Under Review")).toBeNull();
 });
 
-test("loads progress with the admin's token and shows the Case Study round first", async () => {
+test("loads progress with the admin's token and shows the Case Night round first", async () => {
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
 
   expect(await screen.findByText("Ada")).toBeInTheDocument();
@@ -95,8 +95,8 @@ test("super admins see split badges and the split total", async () => {
 
 test("orders splits (super admins), then needs one more, then not started, then done", async () => {
   const row = (fullName, gradeCount, split = false) => ({
-    applicationId: fullName, fullName, candidateType: "Tech", round: "case_study",
-    gradeCount, ungraded: gradeCount < 2, myDecision: null, ...(split ? { split: true, counts: { Yes: 1, No: 1, Maybe: 0 } } : {})
+    applicationId: fullName, fullName, candidateType: "Tech", round: "case-night",
+    gradeCount, ungraded: gradeCount < 2, myDecision: null, ...(split ? { split: true, counts: { Pass: 1, Fail: 1, Maybe: 0 } } : {})
   });
   // Already alphabetical, as the server sends them
   const applicants = [row("Ann", 2), row("Ben", 0), row("Cal", 1), row("Dee", 2, true), row("Eve", 0), row("Fay", 1)];
@@ -136,7 +136,7 @@ test("shows the breakdown only where the server sent it", async () => {
   render(<ProgressBoard onOpenApplicant={jest.fn()} />);
   await screen.findByText("Ada");
 
-  expect(within(rowFor("Ada")).getByText("Yes 1 · No 0 · Maybe 1")).toBeInTheDocument();
+  expect(within(rowFor("Ada")).getByText("Pass 1 · Fail 1")).toBeInTheDocument();
   expect(within(rowFor("Bo")).getByText("Hidden until you grade")).toBeInTheDocument();
   expect(screen.getByText(/appear only after you grade an applicant/)).toBeInTheDocument();
 });

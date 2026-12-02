@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, useParams } from "react-router-dom";
-import { getAuth, onAuthStateChanged, signInWithPopup } from "firebase/auth";
-import { provider, getSignInErrorMessage } from "./Home/firebaseConfig";
+import { getAuth, onAuthStateChanged } from "firebase/auth";
+import { getSignInErrorMessage } from "./Home/firebaseConfig";
+import { startGoogleSignIn } from "./Home/googleSignIn";
 
 // ✅ Import useNavigate for redirection
 import axios from "axios";
@@ -72,17 +73,17 @@ const ApplicationPage = () => {
     }
 
     // If URL has email param, verify it matches authenticated user
-    if (emailParam && emailParam !== currentUser.email) {
+    if (emailParam && emailParam !== currentUser.email && !switching) {
       // User is trying to access someone else's application
       alert("You can only access your own application.");
       navigate('/', { replace: true });
       return;
     }
-  }, [authLoading, currentUser, emailParam, navigate]);
+  }, [authLoading, currentUser, emailParam, navigate, switching]);
 
-  // Update form data when user logs in (if no email param provided)
+  // The verified account always supplies the form's email after account switches.
   useEffect(() => {
-    if (!emailParam && currentUser && currentUser.email) {
+    if (currentUser && currentUser.email) {
       setFormData(prev => ({ ...prev, email: currentUser.email }));
     }
   }, [currentUser, emailParam]);
@@ -238,9 +239,8 @@ const ApplicationPage = () => {
     if (switching) return;
     setSwitching(true);
     try {
-      // A successful popup replaces the current user; if it's cancelled, the old user stays signed in
-      const { user } = await signInWithPopup(auth, provider);
-      navigate(`/application?email=${encodeURIComponent(user.email)}`, { replace: true });
+      const destination = await startGoogleSignIn("apply");
+      if (destination) navigate(destination, { replace: true });
     } catch (error) {
       if (error.code !== "auth/popup-closed-by-user" && error.code !== "auth/cancelled-popup-request") {
         alert(getSignInErrorMessage(error));
@@ -425,7 +425,7 @@ const ApplicationPage = () => {
           </div>
 
           <p style={{ fontSize: "18px", fontWeight: "bold", textAlign: "center", color: "black", margin: "0" }}>
-            Application Status: {existingApplication.status}
+            Application received
           </p>
 
           <p style={{ fontSize: "16px", textAlign: "center", color: "#4a5568", margin: "0" }}>

@@ -1,4 +1,7 @@
 {
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "build",
   "headers": [
     {
       "source": "/(.*)",
@@ -39,6 +42,10 @@
     },
     {
       "source": "/:route(admin-login|associate|admin|application|application-submitted)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin/:path*",
       "destination": "/index.html"
     },
     {

@@ -1,6 +1,7 @@
 import React from "react";
 import EmailSentBadge from "./EmailSentBadge";
 import { getFileUrl } from "./api";
+import PrivateImage from "./PrivateImage";
 
 const TableView = ({
   applications,
@@ -16,6 +17,8 @@ const TableView = ({
   applicationsPerPage,
   onPageChange,
   adminInfo,
+  techFilter,
+  setTechFilter,
 }) => (
   <div className="all-applications">
     <div className="search-bar">
@@ -41,16 +44,21 @@ const TableView = ({
           e.target.style.borderColor = "#ccc";
         }}
       />
+      <select aria-label="Candidate track" value={techFilter} onChange={event => setTechFilter(event.target.value)}>
+        <option value="all">All Applications</option>
+        <option value="tech">Tech Only</option>
+        <option value="non-tech">Non-Tech Only</option>
+      </select>
     </div>
     <table>
       <thead>
         <tr>
-          <th>Email</th>
-          <th>Full Name</th>
-          <th>Student Year</th>
-          <th>Major</th>
-          <th>Applied Before?</th>
-          <th>Track</th>
+          {[["email", "Email"], ["fullName", "Full Name"], ["studentYear", "Student Year"],
+            ["major", "Major"], ["appliedBefore", "Applied Before?"], ["candidateType", "Track"]].map(([field, label]) => (
+            <th key={field} aria-sort={sortConfig.key === field ? sortConfig.direction : "none"}>
+              <button onClick={() => requestSort(field)} style={{ font: "inherit", color: "inherit", background: "none", border: 0, cursor: "pointer" }}>{label}</button>
+            </th>
+          ))}
           <th>Resume</th>
           <th>Transcript</th>
           <th>Profile Picture</th>
@@ -99,8 +107,8 @@ const TableView = ({
               </button>
             </td>
             <td>
-              <img
-                src={app.image || "/default-profile.png"}
+              <PrivateImage
+                file={app.image}
                 alt="Profile"
                 width="50"
                 height="50"
