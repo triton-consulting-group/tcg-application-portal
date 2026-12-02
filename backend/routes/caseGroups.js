@@ -84,7 +84,8 @@ router.get("/export", handle(async (req, res) => {
   if (!assignments.length) throw httpError(404, "No assignments found.");
   const rows = [["Candidate Type", "Time Slot", "Group Number", "Group ID", "Applicant Name", "Email", "Major", "Student Year", "Applied Before", "Status", "Assigned At"]];
   for (const a of assignments) rows.push([a.candidateType, a.timeSlotDisplay, a.groupNumber, a.groupId, a.applicantName, a.applicantEmail, a.applicationId?.major, a.applicationId?.studentYear, a.applicationId?.appliedBefore, a.status, a.assignedAt]);
-  await recordAudit({ action: "groups.exported", actor: req.verifiedEmail, target: req.cycle, cycle: req.cycle, count: assignments.length });
+  await recordAudit({ action: "groups.exported", actor: req.verifiedEmail, target: req.cycle, cycle: req.cycle, count: assignments.length,
+    resourceIds: assignments.map((assignment) => assignment._id) });
   res.setHeader("Content-Type", "text/csv");
   res.setHeader("Content-Disposition", `attachment; filename="case-groups-${req.cycle}.csv"`);
   res.send(rows.map((row) => row.map(csvCell).join(",")).join("\n"));

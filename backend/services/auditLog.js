@@ -15,8 +15,13 @@ function recordStatusChanges(changes, round, actor, session) {
 }
 
 // A failed audit write rolls back the corresponding administrative change.
-function withAuditTransaction(work) {
-  return mongoose.connection.transaction(work);
+async function withAuditTransaction(work) {
+  let result;
+  // MongoDB driver 5 resolves with the commit response.
+  await mongoose.connection.transaction(async (session) => {
+    result = await work(session);
+  });
+  return result;
 }
 
 function fileReference(key) {

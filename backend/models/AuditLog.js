@@ -20,6 +20,7 @@ const AuditLogSchema = new mongoose.Schema({
   permissions: { type: Map, of: Boolean },
   active: Boolean,
   count: Number,
+  resourceIds: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
   at: { type: Date, default: Date.now, required: true }
 }, { strict: "throw", versionKey: false });
 

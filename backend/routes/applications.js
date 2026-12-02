@@ -568,7 +568,7 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, generalApiLimiter
     const csvContent = csvRows.join('\n');
 
     await recordAudit({ action: "applications.exported", actor: req.verifiedEmail, target: req.cycle,
-      cycle: req.cycle, count: applications.length });
+      cycle: req.cycle, count: applications.length, resourceIds: applications.map((app) => app._id) });
     // Set response headers for file download
     res.setHeader('Content-Type', 'text/csv');
     const statusLabel = statusArray.length === 1 

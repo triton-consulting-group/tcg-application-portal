@@ -6,7 +6,7 @@ const Group = require("../models/Group");
 const Room = require("../models/Room");
 const { saveEvaluation } = require("../services/roundFinalization");
 const { withRoundTransaction } = require("../services/recruitmentRounds");
-const { recordAudit } = require("../services/auditLog");
+const { recordAudit, withAuditTransaction } = require("../services/auditLog");
 
 jest.mock("../services/recruitmentRounds", () => ({
   ...jest.requireActual("../services/recruitmentRounds"), withRoundTransaction: jest.fn()
@@ -72,4 +72,17 @@ test("read-side audit events write before releasing protected data", async () =>
   const event = { action: "groups.exported", target: round.cycle, actor, count: 2 };
   await recordAudit(event);
   expect(AuditLog.create).toHaveBeenCalledWith([event], { session: undefined });
+});
+
+test("audit transactions return the final callback result after the driver commits", async () => {
+  const firstSession = {};
+  const retrySession = {};
+  jest.spyOn(mongoose.connection, "transaction").mockImplementation(async (callback) => {
+    await callback(firstSession);
+    await callback(retrySession);
+    return { ok: 1 };
+  });
+  const work = jest.fn().mockResolvedValueOnce({ id: "first" }).mockResolvedValueOnce({ id: "committed" });
+  await expect(withAuditTransaction(work)).resolves.toEqual({ id: "committed" });
+  expect(work.mock.calls).toEqual([[firstSession], [retrySession]]);
 });
