@@ -46,6 +46,10 @@ const ApplicationSchema = new mongoose.Schema(
       commentedAt: { type: Date, default: Date.now },
       adminName: { type: String, required: true } // Admin name for display
     }],
+    // Confirmation email (set after submission; see routes/applications.js)
+    confirmationEmailSent: { type: Boolean, default: false },
+    confirmationEmailSentAt: { type: Date },
+    confirmationEmailError: { type: String },
   },
   { timestamps: true }
 );

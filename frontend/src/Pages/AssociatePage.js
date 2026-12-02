@@ -549,7 +549,7 @@ const TableView = ({
             onClick={() => setSelectedApplication(app)}
           >
             <td>{app.email}</td>
-            <td>{app.fullName}</td>
+            <td>{app.fullName}<EmailSentBadge app={app} /></td>
             <td>{app.studentYear}</td>
             <td>{app.major}</td>
             <td>{app.appliedBefore}</td>
@@ -714,6 +714,11 @@ const TableView = ({
   </div>
 );
 
+// Shows whether the applicant's confirmation email went out (hover for the time or the error)
+const EmailSentBadge = ({ app }) => app.confirmationEmailSent
+  ? <span title={`Sent ${new Date(app.confirmationEmailSentAt).toLocaleString()}`} style={{ color: "#2f855a", fontSize: "12px", marginLeft: "6px" }}>✓ Email sent</span>
+  : <span title={app.confirmationEmailError || "Not sent yet"} style={{ color: "#a0aec0", fontSize: "12px", marginLeft: "6px" }}>✉ Not sent</span>;
+
 // 🟢 **Image Modal Component**
 const ImageModal = ({ imageUrl, onClose }) => (
   <div className="modal-overlay">
@@ -846,7 +851,7 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
         <button className="close-button" onClick={onClose}>
           ×
         </button>
-        <h2>{application.fullName}'s Application</h2>
+        <h2>{application.fullName}'s Application<EmailSentBadge app={application} /></h2>
 
         <div style={{ display: "flex", gap: "20px", marginBottom: "20px" }}>
           <div style={{ flex: 1 }}>
@@ -1697,6 +1702,7 @@ const PhasesView = ({ cycle, applications, setSelectedApplication, setApplicatio
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <h4 style={{ margin: "0 0 4px 0", fontSize: "14px" }}>
                           {app.fullName}
+                          <EmailSentBadge app={app} />
                         </h4>
                         <p style={{ margin: "0 0 4px 0", fontSize: "12px", color: "#6c757d" }}>
                           {app.email}

@@ -22,6 +22,7 @@ const { applicantSchedule } = require("../services/interviewSchedule");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 const { toApplicantView } = require("../utils/applicantView");
 const { LOCKED_STATUSES, isApplicationLocked } = require("../utils/applicationStatus");
+const { emailService } = require("../config/emailConfig");
 
 const LOCKED_APPLICATION_ERROR = "❌ Your application can't be edited after a decision has been made.";
 const INVALID_PHONE_ERROR = "❌ Please enter a valid phone number (10-digit US number, or international starting with +).";
@@ -274,6 +275,18 @@ const handleUploadError = (error, req, res, next) => {
   return res.status(500).json({ error: UPLOAD_FAILED_MESSAGE });
 };
 
+// Best-effort: runs after the response is sent; a failure is recorded, never thrown
+async function sendConfirmationEmail(application) {
+  try {
+    const result = await emailService.sendApplicationConfirmation(application);
+    await Application.updateOne({ _id: application._id }, { $set: result.success
+      ? { confirmationEmailSent: true, confirmationEmailSentAt: new Date(), confirmationEmailError: null }
+      : { confirmationEmailSent: false, confirmationEmailError: result.error } });
+  } catch (error) {
+    console.error(`❌ Confirmation email bookkeeping failed for ${application._id}:`, error.message);
+  }
+}
+
 /* ===================================================
    Submission (with start-time + deadline gating)
    =================================================== */
@@ -339,6 +352,9 @@ router.post(
       const afterResponse = Date.now();
       console.log(`⏱️ Response sent (${afterResponse - beforeResponse}ms)`);
       console.log(`⏱️ Total request time: ${afterResponse - startTime}ms`);
+
+      // Confirmation email goes out after the response, so the applicant never waits on it
+      sendConfirmationEmail(newApplication);
     } catch (error) {
       if (error.code === 11000 || error.name === 'ValidationError') {
         // These errors echo the applicant's email / field values, so don't log them in full
