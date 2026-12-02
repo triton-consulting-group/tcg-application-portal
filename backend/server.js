@@ -56,6 +56,7 @@ app.use("/api/admin", require("./routes/admin"));
 app.use("/api/rounds", require("./routes/roundRooms"));
 app.use("/api/case-groups", require("./routes/caseGroups"));
 app.use("/api/rounds", require("./routes/roundExports"));
+app.use("/api/grades", require("./routes/grades"));
 
 // File serving - only serve local files if S3 is not configured
 if (!isS3Configured()) {

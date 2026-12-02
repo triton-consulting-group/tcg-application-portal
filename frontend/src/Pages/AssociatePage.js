@@ -13,6 +13,7 @@ import ScheduleBoard from "./ApplicationComponents/ScheduleBoard";
 import RoundFinalizationModal from "./ApplicationComponents/RoundFinalizationModal";
 import RoomsLauncher from "./Rooms/RoomsLauncher";
 import CaseGroupsModal from "./ApplicationComponents/CaseGroupsModal";
+import ProgressBoard, { ROUND_LABELS, roundForStatus } from "./ApplicationComponents/ProgressBoard";
 
 // Feature flag: if true, show an inline status <select> in the "View Applicant" modal
 // Set to false to revert to the original display (plain status badge/span).
@@ -65,6 +66,7 @@ const AssociatePage = () => {
   const [showCaseGroups, setShowCaseGroups] = useState(false);
   const [showFinalization, setShowFinalization] = useState(false);
   const [caseNightConfig, setCaseNightConfig] = useState(null);
+  const [gradeVersion, setGradeVersion] = useState(0); // bumped on each saved grade so the board refreshes
 
   const checkAdminStatus = useCallback(async (email) => {
     try {
@@ -341,6 +343,30 @@ const AssociatePage = () => {
     setSelectedApplication(null);
   };
 
+  // The progress board only has ids. Fetch the applicant fresh: this page's copy can be hours old,
+  // and a stale status would show grade buttons for the wrong round.
+  const latestOpenRequest = useRef(null);
+  const openApplicantById = async (applicationId) => {
+    latestOpenRequest.current = applicationId;
+    let application;
+    try {
+      const headers = await getAdminAuthHeaders();
+      application = (await axios.get(`${API_BASE_URL}/api/applications/${applicationId}`, { headers })).data;
+    } catch (error) {
+      console.error("Error loading applicant:", error);
+      // Fall back to this page's copy; the server still refuses a grade for the wrong round
+      application = applications.find((app) => app._id === applicationId);
+      if (!application) {
+        if (latestOpenRequest.current === applicationId) {
+          alert(error.response?.data?.error || "Failed to load this applicant. Please try again.");
+        }
+        return;
+      }
+    }
+    // A slower earlier click must not replace the applicant clicked last
+    if (latestOpenRequest.current === applicationId) setSelectedApplication(application);
+  };
+
   if (loading) return <p>Loading applications...</p>;
   if (!isAdmin) {
     return (
@@ -509,6 +535,12 @@ const AssociatePage = () => {
           >
             Application Phases
           </button>
+          <button
+            className={selectedTab === 2 ? "active" : ""}
+            onClick={() => setSelectedTab(2)}
+          >
+            Progress Board
+          </button>
         </div>
 
         {selectedTab === 0 ? (
@@ -527,7 +559,7 @@ const AssociatePage = () => {
             onPageChange={handlePageChange}
             adminInfo={adminInfo}
           />
-        ) : (
+        ) : selectedTab === 1 ? (
           <PhasesView
             cycle={selectedCycle}
             applications={applications}
@@ -537,6 +569,8 @@ const AssociatePage = () => {
             setSearchTerm={setSearchTerm}
             adminInfo={adminInfo}
           />
+        ) : (
+          <ProgressBoard onOpenApplicant={openApplicantById} reloadSignal={gradeVersion} />
         )}
       </div>
 
@@ -549,6 +583,7 @@ const AssociatePage = () => {
           onCommentsChange={handleCommentsChange}
           onPhoneChange={handlePhoneChange}
           onDeleted={handleApplicationDeleted}
+          onGraded={() => setGradeVersion((v) => v + 1)}
           caseNightConfig={caseNightConfig}
           adminInfo={adminInfo}
         />
@@ -842,7 +877,7 @@ const ImageModal = ({ imageUrl, onClose }) => (
 );
 
 // 🟢 **ApplicationDetail Component (Updated)**
-const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange, onPhoneChange, onDeleted }) => {
+const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, adminInfo, updateStatus, onCommentsChange, onPhoneChange, onDeleted, onGraded }) => {
   const [comments, setComments] = useState(application.comments || []);
   const canEditApplications = adminInfo?.role === "super_admin" || !!adminInfo?.permissions?.canEditApplications;
   const [deletingCommentIds, setDeletingCommentIds] = useState([]);
@@ -862,6 +897,44 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
   useEffect(() => {
     setLocalStatus(application.status || "Under Review");
   }, [application.status]);
+
+  // Blind grading: this modal only ever loads and shows the signed-in reviewer's own grade
+  const gradeRound = roundForStatus(localStatus);
+  const [myGrade, setMyGrade] = useState({ round: null, decision: null });
+  const [savingGrade, setSavingGrade] = useState(false);
+  const myDecision = myGrade.round === gradeRound ? myGrade.decision : null;
+
+  useEffect(() => {
+    if (!gradeRound) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers = await getAdminAuthHeaders();
+        const response = await axios.get(`${API_BASE_URL}/api/grades/${application._id}/mine`, { headers });
+        if (!cancelled) setMyGrade(response.data);
+      } catch (error) {
+        console.error("Error loading your grade:", error);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [application._id, gradeRound]);
+
+  const handleGrade = async (decision) => {
+    setSavingGrade(true);
+    try {
+      const headers = await getAdminAuthHeaders();
+      // Sending the round shown here lets the server refuse if the applicant has moved rounds
+      const response = await axios.put(`${API_BASE_URL}/api/grades/${application._id}`, { decision, round: gradeRound }, { headers });
+      setMyGrade(response.data);
+      onGraded?.();
+    } catch (error) {
+      console.error("Error saving grade:", error);
+      alert(error.response?.data?.error || "Failed to save grade. Please try again.");
+    } finally {
+      setSavingGrade(false);
+    }
+  };
+
   const [newComment, setNewComment] = useState("");
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [imageUrl, setImageUrl] = useState(null);
@@ -1062,6 +1135,41 @@ const ApplicationDetail = ({ application, cycle, onClose, caseNightConfig, admin
                 </span>
               )}
             </p>
+
+            {/* Your grade for the current round (Case Study or Final Interview) */}
+            {gradeRound && (
+              <div style={{ marginTop: "15px" }}>
+                <p>
+                  <strong>Your Grade ({ROUND_LABELS[gradeRound]}):</strong>
+                </p>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  {["Yes", "No", "Maybe"].map((decision) => (
+                    <button
+                      key={decision}
+                      type="button"
+                      aria-pressed={myDecision === decision}
+                      disabled={savingGrade}
+                      onClick={() => handleGrade(decision)}
+                      style={{
+                        padding: "6px 14px",
+                        borderRadius: "4px",
+                        border: "1px solid #20354a",
+                        backgroundColor: myDecision === decision ? "#20354a" : "white",
+                        color: myDecision === decision ? "white" : "#20354a",
+                        cursor: savingGrade ? "not-allowed" : "pointer"
+                      }}
+                    >
+                      {decision}
+                    </button>
+                  ))}
+                </div>
+                <p style={{ fontSize: "12px", color: "#666", margin: "6px 0 0 0" }}>
+                  {myDecision
+                    ? `You graded ${myDecision}. Pick another option to change it.`
+                    : "Other reviewers' grades show on the Progress Board after you grade."}
+                </p>
+              </div>
+            )}
 
             {/* Case Night Availability Section */}
             {application.caseNightPreferences && application.caseNightPreferences.length > 0 && (
