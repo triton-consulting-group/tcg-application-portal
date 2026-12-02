@@ -2,7 +2,7 @@
 
 One full practice round with the board, from Case Night through final interviews, before the recruitment Google Sheets are retired.
 
-**Status: not ready to run.** The rounds and grading system is not on `main`. These steps follow the walkthrough in draft pull request #126 (as of November 30, 2026) and have not been run in a deployed portal. Check them against the merged version first.
+**Status: ready to schedule.** The rounds and grading system is on `main` (pull request #165). These steps have been checked against the board workflow in [`backend/docs/RECRUITMENT_RUNBOOK.md`](backend/docs/RECRUITMENT_RUNBOOK.md) and the release gates in [`backend/docs/INTEGRATION_RELEASE.md`](backend/docs/INTEGRATION_RELEASE.md), but have not been run in a deployed portal. Room and time emails (G-17) and status emails (D-5) are not built yet.
 
 ## Roles
 
@@ -16,12 +16,12 @@ One full practice round with the board, from Case Night through final interviews
 
 ## 1. Ready to schedule
 
-- [ ] Rounds and grading code is merged and deployed to a test environment
+- [ ] The current `main` is deployed to a test environment, and the migration steps in `INTEGRATION_RELEASE.md` were followed
 - [ ] The test environment has its **own database**, not production, and its database is a replica set (Atlas is)
 - [ ] Applicants are made up, or have all applicant information removed
 - [ ] The test environment cannot send email to real applicants
 - [ ] Test applicant accounts can sign in
-- [ ] The grading load test passes (`loadtest/`, `npm run grading`, pull request #141)
+- [ ] The grading load test passes (`loadtest/`, `npm run grading`)
 - [ ] The board, casers and date are confirmed
 - [ ] The current Google Sheets stay in place as the fallback
 
@@ -43,7 +43,7 @@ One full practice round with the board, from Case Night through final interviews
 - [ ] A caser corrects a grade, and the new grade is saved
 - [ ] A caser cannot grade an applicant in another room
 - [ ] One caser briefly loses connection while grading: note what happens and whether anything is lost
-- [ ] The progress board flags an ungraded applicant and a split decision (needs a second grader, such as a super admin)
+- [ ] The Progress tab flags an ungraded applicant and a split decision (needs a second grader, such as a super admin)
 - [ ] Finalization is blocked while an applicant has no grade
 - [ ] The finalization preview shows every status change correctly
 - [ ] Finalize: statuses and status history are correct, and grades can no longer be changed
@@ -58,16 +58,16 @@ One full practice round with the board, from Case Night through final interviews
 
 ## 5. Exports and emails
 
-Only if merged by then.
-
-- [ ] CSV exports of rooms, groups, schedules and results are correct (G-16)
-- [ ] Room and time emails reach test addresses only, with correct details (G-17)
+- [ ] CSV exports of rooms, groups, schedules and final results are correct (G-16)
+- [ ] Publishing a schedule sends **no** email yet (G-17 is not built). Decide how applicants will be told their room and time, and write it down.
+- [ ] A status change sends **no** email (D-5). Decide how applicants will hear their result.
 
 ## 6. Go or no-go
 
 Retire the Google Sheets only if **all** of these are true:
 
 - [ ] Every required step above passed
+- [ ] The board has a plan for telling applicants their room, time and result, since the portal does not email them yet
 - [ ] No grade was lost, duplicated or visible to someone who should not see it
 - [ ] Casers could grade on their phones without help
 - [ ] The board agrees to switch, and knows the fallback if the portal fails during a real round
