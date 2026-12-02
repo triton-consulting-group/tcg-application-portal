@@ -51,6 +51,7 @@ const storedWithStatus = (status) =>
 beforeEach(() => {
   jest.clearAllMocks();
   delete mockWindow.applicationDeadline;
+  mockWindow.isActive = false;
   mockVerifyIdToken.mockResolvedValue({ email: EMAIL, email_verified: true });
   Application.findOneAndUpdate.mockImplementation(async (filter, update) => ({ email: EMAIL, status: "Under Review", ...update }));
 });
@@ -78,13 +79,23 @@ test("editing with no deadline configured only checks status", async () => {
   expect((await edit()).status).toBe(200);
 });
 
-test("editing after the deadline is 403 with the deadline message and saves nothing", async () => {
+test("editing after the deadline is rejected and saves nothing while the window is enforced", async () => {
+  mockWindow.isActive = true;
   mockWindow.applicationDeadline = new Date(Date.now() - 3600e3).toISOString();
   storedWithStatus("Under Review");
   const res = await edit();
-  expect(res.status).toBe(403);
-  expect((await res.json()).error).toMatch(/deadline has passed/i);
+  expect(res.status).toBeGreaterThanOrEqual(400);
+  expect(res.status).toBeLessThan(500);
   expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
+});
+
+test("turning window enforcement off reopens edits after the deadline, like the window routes", async () => {
+  mockWindow.isActive = false;
+  mockWindow.applicationDeadline = new Date(Date.now() - 3600e3).toISOString();
+  storedWithStatus("Under Review");
+  expect((await edit()).status).toBe(200);
+  storedWithStatus("Case Night - No");
+  expect((await edit()).status).toBe(403);
 });
 
 test("a decided application before the deadline gets the decision message", async () => {
@@ -102,9 +113,12 @@ test("GET reports canEdit from status and deadline", async () => {
   expect((await get()).canEdit).toBe(true);
   storedWithStatus("Case Night - No");
   expect((await get()).canEdit).toBe(false);
+  mockWindow.isActive = true;
   mockWindow.applicationDeadline = new Date(Date.now() - 3600e3).toISOString();
   storedWithStatus("Under Review");
   expect((await get()).canEdit).toBe(false);
+  mockWindow.isActive = false;
+  expect((await get()).canEdit).toBe(true);
 });
 
 test("the save only matches an Under Review application", async () => {

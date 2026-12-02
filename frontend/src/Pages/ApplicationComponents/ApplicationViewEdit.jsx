@@ -240,8 +240,10 @@ const ApplicationViewEdit = () => {
       // Add all form fields to FormData
       Object.keys(formData).forEach(key => {
         const isUrlKey = key === 'resumeUrl' || key === 'transcriptUrl' || key === 'imageUrl' || key === 'additionalFilesUrl';
-        // Empty strings are sent so a cleared optional field can be saved; undefined/null stay out
-        if (!isUrlKey && (formData[key] || formData[key] === '')) {
+        // Empty strings are sent so a cleared optional field can be saved; undefined/null stay out.
+        // An empty phone is left out: the server would reject it, and a stored phone can't be cleared here.
+        const isEmptyPhone = key === 'phoneNumber' && formData[key] === '';
+        if (!isUrlKey && !isEmptyPhone && (formData[key] || formData[key] === '')) {
           formDataToSubmit.append(key, formData[key]);
         }
       });

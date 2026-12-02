@@ -44,8 +44,12 @@ function parseMaybeDate(val) {
   const d = new Date(val);
   return isNaN(d.getTime()) ? null : d;
 }
-// Lock inputs for applicant edits: the application deadline from portal settings (null when none is set)
-const lockOptions = (req) => ({ deadline: parseMaybeDate(req.portalSettings.window.applicationDeadline), now: nowUtc() });
+// Lock inputs for applicant edits: the application deadline from portal settings. Like the
+// window routes, the deadline only applies while window enforcement (isActive) is on.
+const lockOptions = (req) => ({
+  deadline: req.portalSettings.window.isActive ? parseMaybeDate(req.portalSettings.window.applicationDeadline) : null,
+  now: nowUtc()
+});
 function nowUtc() {
   return new Date(); // backend runs in UTC; compute consistently
 }

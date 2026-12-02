@@ -20,3 +20,10 @@ test("shows the assigned room, caser, notes and grading progress", () => {
   expect(screen.getByText("1 of 1 graded")).toBeInTheDocument();
   expect(screen.getByText("Split decision")).toBeInTheDocument();
 });
+test("says grades are hidden instead of showing everyone as ungraded when the server omits them", () => {
+  const { graded, ...hidden } = group;
+  render(<GroupDetails group={{ ...hidden, members: [{ applicationId: "a", name: "Avery", year: "1st", track: "Tech" }] }} />);
+  expect(screen.getByText(/Grades are visible to super admins/)).toBeInTheDocument();
+  expect(screen.queryByText(/graded$/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Not graded")).not.toBeInTheDocument();
+});
