@@ -10,7 +10,7 @@ Triton Consulting Group's recruitment portal. Applicants submit applications, an
 
 | Part | Technology | Folder or service |
 | --- | --- | --- |
-| Website | React (Create React App), Chakra UI | `frontend/`, hosted on Vercel |
+| Website | React (Vite), Chakra UI | `frontend/`, hosted on Vercel |
 | API | Node.js, Express, Mongoose | `backend/`, hosted on Railway |
 | Database | MongoDB | MongoDB Atlas |
 | File uploads | Multer | AWS S3 (local disk when S3 is not configured) |

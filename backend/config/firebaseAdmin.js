@@ -1,4 +1,5 @@
-const admin = require("firebase-admin");
+const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
 
 let app = null;
 
@@ -8,9 +9,9 @@ const getFirebaseAuth = () => {
     if (!process.env.FIREBASE_PROJECT_ID) {
       throw new Error("FIREBASE_PROJECT_ID is not set");
     }
-    app = admin.initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });
+    app = initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });
   }
-  return admin.auth(app);
+  return getAuth(app);
 };
 
 module.exports = { getFirebaseAuth };

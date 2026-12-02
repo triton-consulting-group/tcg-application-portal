@@ -23,7 +23,9 @@ Run from `backend/`, for example `node scripts/createSuperAdmin.js`.
 
 ## Managing applications
 
-`deleteApplication.js`, `deleteDuplicateApplications.js` (supports `--dry-run`), `detectDuplicateNames.js`, `checkApplications.js`
+Use the portal's confirmed super-admin deletion for current recruitment data. It keeps a private recovery copy, removes normalized memberships, protects evaluated/finalized applicants and queues file deletion durably.
+
+`deleteApplication.js` and `deleteDuplicateApplications.js` are legacy raw-write repair tools. They bypass normalized relationships and the audit/file-cleanup service; do not run them on the new recruitment database. Investigate pre-migration duplicates in a private snapshot and resolve them explicitly with the owners before migration. `detectDuplicateNames.js` and `checkApplications.js` remain diagnostic tools.
 
 ## One-time data fixes
 

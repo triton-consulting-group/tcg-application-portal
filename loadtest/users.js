@@ -4,7 +4,8 @@ const fs = require("fs");
 const cfg = require("./lib/config");
 
 process.env.FIREBASE_AUTH_EMULATOR_HOST = cfg.AUTH_EMULATOR_HOST;
-const admin = cfg.backendRequire("firebase-admin");
+const { initializeApp } = cfg.backendRequire("firebase-admin/app");
+const { getAuth } = cfg.backendRequire("firebase-admin/auth");
 const mongoose = cfg.backendRequire("mongoose");
 
 const PASSWORD = "loadtest-password";
@@ -39,8 +40,8 @@ const main = async () => {
 
   // Start from a clean emulator
   await fetch(`${EMULATOR}/emulator/v1/projects/${cfg.PROJECT_ID}/accounts`, { method: "DELETE" });
-  const app = admin.initializeApp({ projectId: cfg.PROJECT_ID }, `loadtest-${Date.now()}`);
-  const auth = admin.auth(app);
+  const app = initializeApp({ projectId: cfg.PROJECT_ID }, `loadtest-${Date.now()}`);
+  const auth = getAuth(app);
 
   const applicants = Array.from({ length: cfg.APPLICANTS }, (_, i) => ({
     email: `loadtest-applicant${i}@ucsd.edu`,
