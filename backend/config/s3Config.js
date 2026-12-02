@@ -1,6 +1,5 @@
-const { S3Client } = require('@aws-sdk/client-s3');
-const { getSignedUrl: getSignedUrlV3 } = require('@aws-sdk/s3-request-presigner');
-const { GetObjectCommand, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, GetObjectCommand, DeleteObjectCommand, HeadBucketCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl: presignUrl } = require('@aws-sdk/s3-request-presigner');
 require('dotenv').config();
 
 // Validate AWS configuration
@@ -24,58 +23,35 @@ const validateAwsConfig = () => {
 
 const isS3Configured = validateAwsConfig();
 
-// Configure AWS SDK v3 only if properly configured
+// Configure the AWS SDK v3 client only if properly configured
 let s3Client = null;
-let s3 = null; // Legacy S3 for multer-s3 compatibility
 
 if (isS3Configured) {
   try {
     const region = process.env.AWS_REGION || 'us-west-1';
-    
-    // Create S3 client with AWS SDK v3 (more reliable region handling)
+
     s3Client = new S3Client({
-      region: region || 'us-west-1',
+      region,
       credentials: {
         accessKeyId: process.env.AWS_ACCESS_KEY_ID,
         secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
       },
     });
-    
-    // Also create legacy S3 instance for multer-s3 compatibility
-    const AWS = require('aws-sdk');
-    AWS.config.update({
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-      region: region || 'us-west-1',
-      signatureVersion: 'v4'
-    });
-    
-    s3 = new AWS.S3({
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-      region: region || 'us-west-1',
-      signatureVersion: 'v4',
-      s3ForcePathStyle: false,
-      useAccelerateEndpoint: false
-    });
-    
-    console.log(`✅ S3 clients created successfully`);
-    console.log(`🔐 Using signature version: v4`);
-    
-    // Test the configuration with AWS SDK v3
-    const { HeadBucketCommand } = require('@aws-sdk/client-s3');
+
+    console.log('✅ S3 client created successfully');
+
+    // Probe the bucket once at startup; a failure is logged, never fatal
     s3Client.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET_NAME }))
       .then(() => {
-        console.log(`✅ S3 bucket test successful with AWS SDK v3`);
+        console.log('✅ S3 bucket test successful');
       })
       .catch((err) => {
         console.error('❌ S3 bucket test failed:', err.message);
       });
-    
+
   } catch (error) {
     console.error('❌ Error configuring S3:', error.message);
     s3Client = null;
-    s3 = null;
   }
 }
 
@@ -156,22 +132,22 @@ const getFileUrl = (s3Key) => {
   }
 };
 
-// Helper function to generate signed URL for private files
+// Helper function to generate signed URL for private files (async in SDK v3)
 const getSignedUrl = (s3Key, expiration = S3_CONFIG.urlSettings.signedUrlExpiration) => {
-  return s3.getSignedUrl('getObject', {
-    Bucket: S3_CONFIG.bucketName,
-    Key: s3Key,
-    Expires: expiration
-  });
+  return presignUrl(
+    s3Client,
+    new GetObjectCommand({ Bucket: S3_CONFIG.bucketName, Key: s3Key }),
+    { expiresIn: expiration }
+  );
 };
 
 // Helper function to delete file from S3
 const deleteFile = async (s3Key) => {
   try {
-    await s3.deleteObject({
+    await s3Client.send(new DeleteObjectCommand({
       Bucket: S3_CONFIG.bucketName,
       Key: s3Key
-    }).promise();
+    }));
     return true;
   } catch (error) {
     console.error('Error deleting file from S3:', error);
@@ -183,8 +159,7 @@ const deleteFile = async (s3Key) => {
 const isS3Available = () => isS3Configured;
 
 module.exports = {
-  s3, // Legacy S3 for multer-s3
-  s3Client, // New S3 client for better region handling
+  s3Client,
   S3_CONFIG,
   getFileTypeAndPath,
   getFileUrl,

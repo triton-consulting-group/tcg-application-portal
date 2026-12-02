@@ -1,3 +1,10 @@
+jest.mock("../services/recruitmentRounds", () => ({ findRound: jest.fn().mockResolvedValue(null), httpError: (status, message) => Object.assign(new Error(message), { status }) }));
+jest.mock("../services/portalSettings", () => ({
+  loadSettings: (req, res, next) => {
+    req.portalSettings = { window: require("../config/deadlineConfig"), caseNight: require("../config/caseNightConfig") };
+    next();
+  }
+}));
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
@@ -6,7 +13,7 @@ jest.mock("../models/Admin", () => ({ findOne: jest.fn() }));
 jest.mock("../models/Application", () => ({ find: jest.fn() }));
 jest.mock("../services/caseGroupStore", () => ({
   replaceAssignments: jest.fn(),
-  getExistingStatus: jest.fn()
+  getExistingStatus: jest.fn(), listAssignments: jest.fn(), editAssignment: jest.fn()
 }));
 
 const express = require("express");
@@ -74,7 +81,7 @@ test("preview returns the plan, a fingerprint and existing status, and writes no
   const res = await post("/preview");
   expect(res.status).toBe(200);
   const body = await res.json();
-  expect(Application.find).toHaveBeenCalledWith({ status: "Case Night - Yes" });
+  expect(Application.find).toHaveBeenCalledWith({ cycle: "2026-fall", status: "Case Night - Yes" });
   expect(body.plan.tracks.Tech.slots.A.count).toBe(4);
   expect(body.fingerprint).toMatch(/^[0-9a-f]{64}$/);
   expect(body.existing).toEqual({ count: 0, emailsSent: 0, handEditsSinceBuild: 0 });
@@ -86,6 +93,18 @@ test("build with a stale fingerprint is 409 and writes nothing", async () => {
   const res = await post("/build", { fingerprint: "stale" });
   expect(res.status).toBe(409);
   expect(replaceAssignments).not.toHaveBeenCalled();
+});
+
+test("changing slot settings after preview requires a fresh preview", async () => {
+  signInAs("super_admin");
+  const config = require("../config/caseNightConfig");
+  const original = config.slots.A;
+  const { fingerprint } = await (await post("/preview")).json();
+  try {
+    config.slots.A = "New time";
+    expect((await post("/build", { fingerprint })).status).toBe(409);
+    expect(replaceAssignments).not.toHaveBeenCalled();
+  } finally { config.slots.A = original; }
 });
 
 test("build with the preview's fingerprint replaces the assignments", async () => {

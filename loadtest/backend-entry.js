@@ -9,13 +9,14 @@ if (!process.env.MONGO_URI || !process.env.MONGO_URI.includes(`127.0.0.1:${cfg.M
 }
 
 // Never pick up real credentials: no AWS (uploads go to local disk), Firebase emulator only
-for (const key of ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "S3_BUCKET_NAME", "AWS_REGION", "ADMIN_API_TOKEN"]) {
+for (const key of ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "S3_BUCKET_NAME", "AWS_REGION", "ADMIN_API_TOKEN", "EMAIL_USER", "EMAIL_APP_PASSWORD", "BACKUP_ENCRYPTION_PUBLIC_KEY"]) {
   delete process.env[key];
 }
 process.env.FIREBASE_PROJECT_ID = cfg.PROJECT_ID;
 process.env.FIREBASE_AUTH_EMULATOR_HOST = cfg.AUTH_EMULATOR_HOST;
 process.env.PORT = String(cfg.BACKEND_PORT);
 process.env.NODE_ENV = "production";
+process.env.BACKEND_URL = cfg.BACKEND_URL;
 
 // Report this process's CPU time and memory every second for monitor.js (Node's own numbers work on every OS; `ps` doesn't exist on Windows)
 setInterval(() => {

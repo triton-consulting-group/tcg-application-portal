@@ -1,17 +1,27 @@
 const nodemailer = require('nodemailer');
 
-// Email transporter configuration
+// One shared, pooled connection to Gmail so a rush of submissions doesn't open dozens at once
+let transporter = null;
 const createTransporter = () => {
-
-  return nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_APP_PASSWORD
-    }
-  });
-
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      service: 'gmail',
+      pool: true,
+      maxConnections: 3,
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_APP_PASSWORD
+      }
+    });
+  }
+  return transporter;
 };
+
+// Escapes applicant-typed text before it goes into the email's HTML
+const escapeHtml = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 // Email templates
 const emailTemplates = {
@@ -20,7 +30,7 @@ const emailTemplates = {
     html: `
 ${process.env.LOGO_URL ? `<img src="${process.env.LOGO_URL}" alt="TCG Logo" style="max-width: 150px; height: auto; margin-bottom: 5px; display: block; border: 0; outline: none; text-decoration: none;" /><br><br>` : ''}
 
-Dear ${applicationData.fullName},<br><br>
+Dear ${escapeHtml(applicationData.fullName)},<br><br>
 
 Thank you for submitting your application to Triton Consulting Group. We have received your application and it is currently under review.<br><br>
 
@@ -75,12 +85,12 @@ const emailService = {
       };
       
       const result = await transporter.sendMail(mailOptions);
-      console.log('✅ Confirmation email sent successfully to:', applicationData.email);
+      console.log('✅ Confirmation email sent successfully');
       return { success: true, messageId: result.messageId };
       
     } catch (error) {
-      console.error('❌ Error sending confirmation email:', error);
-      return { success: false, error: error.message };
+      console.error('❌ Confirmation email failed:', error.code || error.name);
+      return { success: false, error: 'Email delivery failed' };
     }
   },
   

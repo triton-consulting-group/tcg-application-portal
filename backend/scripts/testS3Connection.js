@@ -1,4 +1,5 @@
-const { s3, S3_CONFIG, isS3Configured } = require('../config/s3Config');
+const { PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command, HeadBucketCommand } = require('@aws-sdk/client-s3');
+const { s3Client, S3_CONFIG, isS3Configured } = require('../config/s3Config');
 
 // Test S3 connection and operations
 const testS3Connection = async () => {
@@ -22,7 +23,7 @@ const testS3Connection = async () => {
         MaxKeys: 5
       };
       
-      const result = await s3.listObjectsV2(listParams).promise();
+      const result = await s3Client.send(new ListObjectsV2Command(listParams));
       console.log(`✅ Bucket access successful!`);
       console.log(`📁 Found ${result.Contents ? result.Contents.length : 0} objects in bucket`);
       
@@ -52,9 +53,9 @@ const testS3Connection = async () => {
         ContentType: 'text/plain'
       };
 
-      const uploadResult = await s3.upload(uploadParams).promise();
+      await s3Client.send(new PutObjectCommand(uploadParams));
       console.log(`✅ Test file uploaded successfully!`);
-      console.log(`🔗 File URL: ${uploadResult.Location}`);
+      console.log(`🔗 Key: ${testKey}`);
       
       // Test 3: Test file download
       console.log('\n3️⃣ Testing file download...');
@@ -63,8 +64,8 @@ const testS3Connection = async () => {
         Key: testKey
       };
       
-      const downloadResult = await s3.getObject(downloadParams).promise();
-      const downloadedContent = downloadResult.Body.toString();
+      const downloadResult = await s3Client.send(new GetObjectCommand(downloadParams));
+      const downloadedContent = await downloadResult.Body.transformToString();
       console.log(`✅ Test file downloaded successfully!`);
       console.log(`📄 Content: ${downloadedContent.substring(0, 50)}...`);
       
@@ -75,7 +76,7 @@ const testS3Connection = async () => {
         Key: testKey
       };
       
-      await s3.deleteObject(deleteParams).promise();
+      await s3Client.send(new DeleteObjectCommand(deleteParams));
       console.log(`✅ Test file deleted successfully!`);
 
     } catch (error) {
@@ -90,7 +91,7 @@ const testS3Connection = async () => {
         Bucket: S3_CONFIG.bucketName
       };
       
-      await s3.headBucket(headParams).promise();
+      await s3Client.send(new HeadBucketCommand(headParams));
       console.log(`✅ Bucket permissions are correct!`);
     } catch (error) {
       console.log(`❌ Bucket permissions issue: ${error.message}`);
