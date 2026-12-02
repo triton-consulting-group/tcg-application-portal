@@ -4,6 +4,7 @@ const router = express.Router();
 const { recordAudit } = require("../services/auditLog");
 const Application = require("../models/Application");
 const { requireAdminAuth, requireSuperAdmin } = require("../middleware/adminPermissions");
+const { canReadAllApplications, requireApplicationExport } = require("../middleware/applicationAccess");
 const { selectCycle } = require("../config/cycleConfig");
 const { loadSettings } = require("../services/portalSettings");
 const { ELIGIBLE_STATUS, buildCaseGroupPlan, planFingerprint, toAssignmentDocs } = require("../services/caseGroupBuilder");
@@ -14,6 +15,10 @@ const { loadPreview, finalizeRound, saveEvaluation } = require("../services/roun
 const { schedulingBoard, saveInterviewSlots, publishSchedule } = require("../services/interviewSchedule");
 
 router.use(requireAdminAuth, loadSettings, selectCycle);
+// Applicant-bearing reads need the same permission as reading applications. Case Night graders use
+// PUT /round/evaluations, GET /round and the room endpoints, none of which are guarded here.
+const requireApplicationRead = (req, res, next) => canReadAllApplications(req.admin)
+  ? next() : res.status(403).json({ error: "Application viewing permission is required." });
 const handle = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (error) {
     if (!error.status) console.error("Case group request failed:", error);
@@ -67,8 +72,8 @@ router.post("/round/publish-schedule", requireSuperAdmin, handle(async (req, res
   res.json(await publishSchedule(req.cycle, requestedKind(req), req.verifiedEmail));
 }));
 
-router.get("/assignments", handle(async (req, res) => res.json(await listAssignments(req.cycle))));
-router.get("/summary", handle(async (req, res) => {
+router.get("/assignments", requireApplicationRead, handle(async (req, res) => res.json(await listAssignments(req.cycle))));
+router.get("/summary", requireApplicationRead, handle(async (req, res) => {
   const buckets = new Map();
   for (const a of await listAssignments(req.cycle, false)) {
     const key = `${a.candidateType}-${a.timeSlot}`;
@@ -77,7 +82,7 @@ router.get("/summary", handle(async (req, res) => {
   }
   res.json([...buckets.values()].map((b) => ({ ...b, groups: [...b.groups].sort((a, b) => a - b) })));
 }));
-router.get("/groups/:candidateType/:timeSlot/:groupNumber", handle(async (req, res) => {
+router.get("/groups/:candidateType/:timeSlot/:groupNumber", requireApplicationRead, handle(async (req, res) => {
   const { candidateType, timeSlot, groupNumber } = req.params;
   res.json((await listAssignments(req.cycle)).filter((a) => a.candidateType === candidateType && a.timeSlot === timeSlot && a.groupNumber === Number(groupNumber)));
 }));
@@ -86,7 +91,7 @@ const csvCell = (value) => {
   if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
   return `"${text.replace(/"/g, '""')}"`;
 };
-router.get("/export", handle(async (req, res) => {
+router.get("/export", requireApplicationExport, handle(async (req, res) => {
   const assignments = await listAssignments(req.cycle);
   if (!assignments.length) throw httpError(404, "No assignments found.");
   const rows = [["Candidate Type", "Time Slot", "Group Number", "Group ID", "Applicant Name", "Email", "Major", "Student Year", "Applied Before", "Status", "Assigned At"]];
@@ -97,7 +102,7 @@ router.get("/export", handle(async (req, res) => {
   res.setHeader("Content-Disposition", `attachment; filename="case-groups-${req.cycle}.csv"`);
   res.send(rows.map((row) => row.map(csvCell).join(",")).join("\n"));
 }));
-router.get("/unassigned", handle(async (req, res) => {
+router.get("/unassigned", requireApplicationRead, handle(async (req, res) => {
   const assignments = await listAssignments(req.cycle, false);
   res.json(await Application.find({ cycle: req.cycle, _id: { $nin: assignments.map((a) => a.applicationId) }, status: ELIGIBLE_STATUS }).select("email fullName candidateType caseNightPreferences studentYear"));
 }));

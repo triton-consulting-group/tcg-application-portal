@@ -36,6 +36,9 @@ const groupsFromAssignments = (assignments, round) => {
   return [...groups.values()];
 };
 
+// Only what the board (candidateType, caseNightPreferences, studentYear) and the CSV export (major, appliedBefore) render.
+const APPLICATION_FIELDS = "candidateType caseNightPreferences studentYear major appliedBefore";
+
 const listAssignments = async (cycle = getActiveCycle(), populate = true) => {
   const round = await findRound(cycle);
   if (!round) {
@@ -43,7 +46,7 @@ const listAssignments = async (cycle = getActiveCycle(), populate = true) => {
     return [];
   }
   let query = Group.find({ roundId: round._id, cycle }).sort({ candidateType: 1, timeSlot: 1, groupNumber: 1 });
-  if (populate) query = query.populate("members.applicationId");
+  if (populate) query = query.populate({ path: "members.applicationId", select: APPLICATION_FIELDS });
   return flattenGroups(await query.lean());
 };
 
@@ -53,6 +56,7 @@ const replaceAssignments = async (assignments, adminEmail, cycle = getActiveCycl
   const docs = groupsFromAssignments(assignments, round).map((fields) => new Group(fields));
   for (const doc of docs) await doc.validate();
   return withRoundTransaction(round._id, async (locked, session) => {
+    if (locked.status === "published") throw httpError(409, "This round's schedule is published. Unpublish it before rebuilding groups.");
     const eligibleCount = await Application.countDocuments({ _id: { $in: assignments.map((a) => a.applicationId) }, cycle, status: "Case Night - Yes" }).session(session);
     if (eligibleCount !== assignments.length) throw httpError(409, "Applicants changed or belong to another cycle. Preview the groups again.");
     if (await Evaluation.exists({ roundId: round._id }).session(session)) {

@@ -2,6 +2,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const RecruitmentRound = require("../models/RecruitmentRound");
 const { requireAdminAuth, requireSuperAdmin } = require("../middleware/adminPermissions");
+const { requireApplicationExport } = require("../middleware/applicationAccess");
 const { recordAudit } = require("../services/auditLog");
 const roundExports = require("../services/roundExports");
 
@@ -41,10 +42,10 @@ const sendExport = (name, build, action) => async (req, res) => {
   }
 };
 
-router.get("/:roundId/exports/rooms", requireAdminAuth, loadRound, sendExport("rooms", roundExports.roomRows, "groups.exported"));
-router.get("/:roundId/exports/groups", requireAdminAuth, loadRound, sendExport("groups", roundExports.groupRows, "groups.exported"));
-router.get("/:roundId/exports/schedule", requireAdminAuth, loadRound, sendExport("schedule", roundExports.scheduleRows, "groups.exported"));
-router.get("/:roundId/exports/results", requireAdminAuth, requireSuperAdmin, loadRound,
+router.get("/:roundId/exports/rooms", requireAdminAuth, requireApplicationExport, loadRound, sendExport("rooms", roundExports.roomRows, "groups.exported"));
+router.get("/:roundId/exports/groups", requireAdminAuth, requireApplicationExport, loadRound, sendExport("groups", roundExports.groupRows, "groups.exported"));
+router.get("/:roundId/exports/schedule", requireAdminAuth, requireApplicationExport, loadRound, sendExport("schedule", roundExports.scheduleRows, "groups.exported"));
+router.get("/:roundId/exports/results", requireAdminAuth, requireSuperAdmin, requireApplicationExport, loadRound,
   sendExport("results", roundExports.resultRows, "applications.exported"));
 
 module.exports = router;

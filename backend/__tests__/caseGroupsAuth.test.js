@@ -94,3 +94,32 @@ test("group exports are released after the verified admin's audit entry is saved
   expect(recordAudit).toHaveBeenCalledWith({ action: "groups.exported", actor: "member@example.test",
     target: "2027-winter", cycle: "2027-winter", count: 1, resourceIds: ["assignment-id"] });
 });
+
+describe("admins without application viewing permission", () => {
+  const asAdmin = (role, permissions) => {
+    mockVerifyIdToken.mockResolvedValue({ email: "member@example.test", email_verified: true });
+    Admin.findOne.mockResolvedValue({ email: "member@example.test", role, permissions });
+    listAssignments.mockResolvedValue([{ _id: "a1", candidateType: "Tech", timeSlot: "A", groupNumber: 1, applicantName: "Synthetic" }]);
+    Application.find.mockReturnValue({ select: () => Promise.resolve([]) });
+  };
+  const guarded = ["/assignments", "/summary", "/unassigned", "/groups/Tech/A/1", "/export"];
+
+  test.each(guarded)("GET %s is 403 and reads nothing", async (path) => {
+    asAdmin("admin", { canViewApplications: false, canGrade: true });
+    const res = await fetch(base + path, bearer);
+    expect(res.status).toBe(403);
+    expect(listAssignments).not.toHaveBeenCalled();
+    expect(Application.find).not.toHaveBeenCalled();
+  });
+
+  test.each(guarded)("GET %s is 200 for a super admin", async (path) => {
+    asAdmin("super_admin", { canViewApplications: false });
+    expect((await fetch(base + path, bearer)).status).toBe(200);
+  });
+
+  test("an admin with viewing permission can read and export", async () => {
+    asAdmin("admin", { canViewApplications: true });
+    expect((await fetch(base + "/assignments", bearer)).status).toBe(200);
+    expect((await fetch(base + "/export", bearer)).status).toBe(200);
+  });
+});

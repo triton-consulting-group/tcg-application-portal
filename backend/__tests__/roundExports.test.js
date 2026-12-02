@@ -159,3 +159,19 @@ test("text that looks like a spreadsheet formula is neutralized", async () => {
   expect(rows[1][1]).toBe("'=HYPERLINK(\"http://x\")");
   expect(rows[1][5]).toBe("'+1 extra");
 });
+
+test.each(exportsList)("%s export is 403 for an admin without application viewing permission", async (name) => {
+  stubRound();
+  mockVerifyIdToken.mockResolvedValue({ email: "test@example.test", email_verified: true });
+  jest.spyOn(Admin, "findOne").mockResolvedValue({ role: "admin", email: "test@example.test", permissions: { canViewApplications: false, canGrade: true } });
+  const res = await fetch(base + roundId + "/exports/" + name, { headers: { Authorization: "Bearer test" } });
+  expect(res.status).toBe(403);
+  expect(recordAudit).not.toHaveBeenCalled();
+});
+
+test.each(["rooms", "groups", "schedule", "results"])("super admin can export %s even with viewing flag off", async (name) => {
+  stubRound();
+  mockVerifyIdToken.mockResolvedValue({ email: "test@example.test", email_verified: true });
+  jest.spyOn(Admin, "findOne").mockResolvedValue({ role: "super_admin", email: "test@example.test", permissions: { canViewApplications: false } });
+  expect((await fetch(base + roundId + "/exports/" + name, { headers: { Authorization: "Bearer test" } })).status).toBe(200);
+});

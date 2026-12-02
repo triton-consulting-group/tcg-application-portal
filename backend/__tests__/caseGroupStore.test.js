@@ -79,3 +79,30 @@ test("build revalidates cycle and eligibility inside the transaction", async () 
   await expect(replaceAssignments([row()], "board@example.test")).rejects.toMatchObject({ status: 409 });
   expect(Group.deleteMany).not.toHaveBeenCalled();
 });
+
+test("rebuilding a published round is refused before any writes", async () => {
+  RecruitmentRound.findOneAndUpdate.mockResolvedValue({ ...round, status: "published" });
+  await expect(replaceAssignments([row()], "board@example.test")).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Unpublish/) });
+  expect(Group.deleteMany).not.toHaveBeenCalled();
+  expect(CaseGroupBackup.create).not.toHaveBeenCalled();
+});
+test("rebuilding a draft round still works", async () => {
+  RecruitmentRound.findOneAndUpdate.mockResolvedValue({ ...round, status: "draft" });
+  await expect(replaceAssignments([row()], "board@example.test")).resolves.toBe(1);
+});
+test("single moves stay allowed on a published round", async () => {
+  RecruitmentRound.findOneAndUpdate.mockResolvedValue({ ...round, status: "published" });
+  jest.spyOn(Application, "findOne").mockReturnValue(query(null));
+  // reaches the application lookup (404) rather than a published-round 409
+  await expect(editAssignment({ cycle: "2026-fall", action: "add", applicationId: String(id()), track: "Tech", slot: "A", groupNumber: "new", adminEmail: "b@example.test" })).rejects.toMatchObject({ status: 404 });
+});
+test("listAssignments populates only the fields the board and export render", async () => {
+  const { listAssignments } = require("../services/caseGroupStore");
+  const populate = jest.fn().mockReturnValue({ lean: async () => [] });
+  jest.spyOn(Group, "find").mockReturnValue({ sort: () => ({ populate }) });
+  await listAssignments("2026-fall");
+  const { path, select } = populate.mock.calls[0][0];
+  expect(path).toBe("members.applicationId");
+  expect(select.split(" ").sort()).toEqual(["appliedBefore", "candidateType", "caseNightPreferences", "major", "studentYear"]);
+  for (const secret of ["comments", "statusHistory", "phone", "essay"]) expect(select).not.toMatch(new RegExp(secret, "i"));
+});
