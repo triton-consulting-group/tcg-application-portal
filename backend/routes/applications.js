@@ -11,7 +11,10 @@ const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
 const { requireFileAccess } = require("../middleware/fileAccess");
 const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
 const DEADLINE_CONFIG = require("../config/deadlineConfig");
-const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = require("../config/s3Config");
+const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured, getSignedUrl } = require("../config/s3Config");
+const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
+const { extensionOf, resolveFamily, isFamilyAllowedForField, fieldRejectionMessage } = require("../utils/fileSignature");
+const { withSignatureCheck, uploadRejected } = require("../utils/signatureStorage");
 const { normalizePhone } = require("../utils/phone");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
 const { toApplicantView } = require("../utils/applicantView");
@@ -50,94 +53,28 @@ let storage, upload;
 if (isS3Configured()) {
   console.log("✅ Using S3 storage for file uploads");
   
-  const region = process.env.AWS_REGION || 'us-west-1';
-  
-  // Create a dedicated S3 instance specifically for multer-s3 with bulletproof region config
-  const AWS = require('aws-sdk');
-  
-  // Set global AWS region configuration
-  AWS.config.update({
-    region: region || 'us-west-1',
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-    signatureVersion: 'v4'
-  });
-  
-  // Force AWS SDK to use explicit configuration
-  const multerS3Instance = new AWS.S3({
-    region: region || 'us-west-1',
-    signatureVersion: 'v4',
-    s3ForcePathStyle: false,
-    useAccelerateEndpoint: false
-    // Remove explicit endpoint - let AWS SDK determine it automatically
-  });
-  
-  console.log(`📍 Multer S3 instance region: ${region}`);
   console.log(`🪣 Target bucket: ${S3_CONFIG.bucketName}`);
-  console.log(`� S3 instance config:`, {
-    region: multerS3Instance.config.region,
-    endpoint: multerS3Instance.endpoint?.host || 'auto-detected'
-  });
-  
+
   storage = multerS3({
-    s3: s3, // Use the pre-configured S3 instance from s3Config
+    s3: s3Client,
     bucket: S3_CONFIG.bucketName,
-    contentType: multerS3.AUTO_CONTENT_TYPE,
+    // Stored Content-Type comes from the bytes withSignatureCheck verified, not from sniffing or the client.
+    contentType: (req, file, cb) => cb(null, file.detectedContentType),
     acl: 'private',
     serverSideEncryption: 'AES256',
     cacheControl: 'max-age=31536000',
     key: function (req, file, cb) {
       try {
         const { fileType, s3Path } = getFileTypeAndPath(file.fieldname, file.mimetype);
-        const originalName = file.originalname || "file";
-        const normalized = originalName.normalize("NFC");
-        const ext = path.extname(normalized);
-        const nameWithoutExt = path.basename(normalized, ext);
-
-        // Special handling for images - more aggressive sanitization
-        if (file.fieldname === 'image') {
-          // For images, use an even more conservative approach
-          let safeName = nameWithoutExt
-            .replace(/[^\x00-\x7F]/g, "") // Remove all non-ASCII completely
-            .replace(/[^a-zA-Z0-9]/g, "") // Only allow alphanumeric
-            .substring(0, 20); // Limit length
-          
-          if (!safeName || safeName.length === 0) {
-            safeName = "profile_image";
-          }
-          
-          const finalName = `${safeName}${ext}`;
-          const s3Key = `${s3Path}${Date.now()}-${finalName}`; // No encoding for images
-          
-          cb(null, s3Key);
-          return;
-        }
-
-        // Regular handling for other files
-        let safeName = nameWithoutExt
-          .replace(/[^\x00-\x7F]/g, "_")
-          .replace(/[^a-zA-Z0-9._-]/g, "_")
-          .replace(/_{2,}/g, "_")
-          .replace(/^_+|_+$/g, "");
-
-        if (!safeName) safeName = `file_${fileType}`;
-
-        const finalName = `${safeName}${ext}`;
-        const s3Key = `${s3Path}${Date.now()}-${encodeURIComponent(finalName)}`;
-
-        
-        cb(null, s3Key);
+        const fallback = file.fieldname === "image" ? "profile_image" : `file_${fileType}`;
+        cb(null, `${s3Path}${Date.now()}-${safeFileName(decodeUploadName(file.originalname), fallback)}`);
       } catch (err) {
         console.error('❌ Error generating S3 key:', err);
         cb(err);
       }
     },
     metadata: function (req, file, cb) {
-      cb(null, { 
-        fieldName: file.fieldname,
-        originalName: file.originalname,
-        uploadedAt: new Date().toISOString()
-      });
+      cb(null, uploadMetadata(file));
     }
   });
 } else {
@@ -147,44 +84,27 @@ if (isS3Configured()) {
   storage = multer.diskStorage({
     destination: (req, file, cb) => cb(null, "uploads/"),
     filename: (req, file, cb) => {
-      // IMPROVED local filename sanitization - same logic as S3
-      const originalName = file.originalname;
-      const fileExtension = path.extname(originalName);
-      const nameWithoutExt = originalName.replace(fileExtension, '');
-      
-      let sanitizedName = nameWithoutExt
-        .replace(/[^\x00-\x7F]/g, '_') // Replace all non-ASCII with underscore
-        .replace(/[^a-zA-Z0-9._-]/g, '_') // Replace remaining special chars
-        .replace(/_{2,}/g, '_') // Replace multiple underscores with single
-        .replace(/^_+|_+$/g, ''); // Remove leading/trailing underscores
-      
-      // If name becomes empty (all Chinese), use a fallback
-      if (!sanitizedName || sanitizedName.length === 0) {
-        sanitizedName = 'file';
-      }
-      
-      const finalFilename = `${Date.now()}-${sanitizedName}${fileExtension}`;
-      cb(null, finalFilename);
+      cb(null, `${Date.now()}-${safeFileName(decodeUploadName(file.originalname), "file")}`);
     },
   });
 }
 
-upload = multer({ 
-  storage: storage,
-  limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize },
+upload = multer({
+  storage: withSignatureCheck(storage),
+  limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize, files: 3 },
+  // Here we only need to know what kind of file this claims to be: the extension decides, or the client
+  // MIME type when there is no usable extension. withSignatureCheck then checks the actual bytes.
   fileFilter: (req, file, cb) => {
-    if (S3_CONFIG.uploadSettings.allowedMimeTypes.includes(file.mimetype)) {
-      cb(null, true);
-    } else {
-      const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png', '.gif', '.doc', '.docx'];
-      const fileExtension = path.extname(file.originalname).toLowerCase();
-      if (allowedExtensions.includes(fileExtension)) {
-        console.log(`⚠️ Upload has MIME type ${file.mimetype} but extension ${fileExtension} is allowed`);
-        cb(null, true);
-      } else {
-        cb(new Error(`File type ${file.mimetype} and extension ${fileExtension} are not allowed`), false);
-      }
+    const name = decodeUploadName(file.originalname);
+    const ext = extensionOf(name);
+    const family = resolveFamily(name, file.mimetype);
+    if (!family) {
+      return cb(uploadRejected(`❌ File type ${ext || "(none)"} is not allowed. Please upload a PDF, Word document, or image (JPG, PNG, WebP).`), false);
     }
+    if (!isFamilyAllowedForField(file.fieldname, family)) {
+      return cb(uploadRejected(fieldRejectionMessage(file.fieldname) || "❌ That file can't be uploaded here."), false);
+    }
+    cb(null, true);
   }
 });
 
@@ -306,41 +226,41 @@ const rejectLockedApplication = async (req, res, next) => {
 /* ===================================================
    File Upload Error Handler Middleware
    =================================================== */
+const UPLOAD_FAILED_MESSAGE =
+  "❌ We couldn't upload your files. Please try again in a few minutes. If it keeps failing, contact the TCG tech team.";
+
 const handleUploadError = (error, req, res, next) => {
-  console.error('❌ Upload error:', error);
-  console.error('📍 Error region:', error.region);
-  console.error('🔧 Expected region:', process.env.AWS_REGION || 'us-west-1');
-  
-  if (error.code === 'SignatureDoesNotMatch') {
-    console.error('🔐 S3 Signature error - likely caused by special characters in filename');
-    console.error('🔍 Debugging info:');
-    console.error('   - AWS_REGION env var:', process.env.AWS_REGION);
-    console.error('   - S3_BUCKET_NAME:', process.env.S3_BUCKET_NAME);
-    console.error('   - Error region:', error.region);
-    
-    // Check if this is likely an image upload issue
-    const isImageError = req.files && req.files.image;
-    const errorMessage = isImageError 
-      ? "❌ Profile picture upload failed. Please rename your image file using only English letters and numbers (e.g., 'profile.jpg' instead of '照片.jpg')."
-      : "❌ File upload failed. Please make sure your file names don't contain special characters.";
-    
-    return res.status(400).json({ error: errorMessage });
-  }
-  
+  console.error(`❌ Upload error: ${error.code || error.name}: ${error.message}`);
+
   if (error.code === 'LIMIT_FILE_SIZE') {
     return res.status(413).json({ 
       error: "❌ File too large. Maximum file size is 10MB." 
     });
   }
-  
-  if (error.message && error.message.includes('File type')) {
+
+  if (error.code === 'UPLOAD_REJECTED' || (error.message && error.message.includes('File type'))) {
     return res.status(400).json({ error: error.message });
   }
-  
-  // Default error
-  return res.status(500).json({ 
-    error: "❌ File upload error. Please try again." 
-  });
+
+  if (error.code === 'LIMIT_FILE_COUNT') {
+    return res.status(400).json({
+      error: "❌ Too many files. Upload at most three: a resume, a transcript and a profile picture."
+    });
+  }
+
+  if (error.code === 'LIMIT_UNEXPECTED_FILE') {
+    return res.status(400).json({
+      error: "❌ Unexpected file. Upload one resume, one transcript and one profile picture only."
+    });
+  }
+
+  if (error.name === 'MulterError') {
+    return res.status(400).json({
+      error: "❌ File upload error. Please check your files and try again."
+    });
+  }
+
+  return res.status(500).json({ error: UPLOAD_FAILED_MESSAGE });
 };
 
 /* ===================================================
@@ -420,17 +340,9 @@ router.post(
         res.status(409).json({ error: DUPLICATE_APPLICATION_ERROR });
       } else if (error.name === 'ValidationError') {
         res.status(400).json({ error: `❌ ${Object.values(error.errors).map(e => e.message).join(', ')}` });
-      } else if (error.message && error.message.includes('signature')) {
-        // Check for specific S3 signature errors
-        console.error("🔐 S3 Signature Error - likely caused by special characters in filename");
-        res.status(400).json({ 
-          error: "❌ File upload failed. Please make sure your file names don't contain special characters."
-        });
-      } else if (error.code === 'SignatureDoesNotMatch') {
-        console.error("🔐 S3 SignatureDoesNotMatch - likely caused by special characters in filename");
-        res.status(400).json({ 
-          error: "❌ File upload failed. Please make sure your file names don't contain special characters." 
-        });
+      } else if ((error.message && error.message.includes('signature')) || error.code === 'SignatureDoesNotMatch') {
+        console.error("🔐 S3 signature error:", error.code || error.message);
+        res.status(500).json({ error: UPLOAD_FAILED_MESSAGE });
       } else if (error.message && error.message.includes('Access Denied')) {
         console.error("🚫 S3 Access Denied - Check bucket permissions");
         res.status(500).json({ 
@@ -533,8 +445,7 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
     if (!isS3Configured()) {
       return res.json({ url: `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}` });
     }
-    const { getSignedUrl } = require("../config/s3Config");
-    const signedUrl = getSignedUrl(s3Key, 3600);
+    const signedUrl = await getSignedUrl(s3Key, 3600);
     res.json({ url: signedUrl });
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
@@ -679,7 +590,7 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
   { name: "resume", maxCount: 1 },
   { name: "transcript", maxCount: 1 },
   { name: "image", maxCount: 1 },
-]), async (req, res) => {
+]), handleUploadError, async (req, res) => {
   try {
     addNoStore(res);
     const { email } = req.params; // rejectLockedApplication already sent 404 / 403 if needed
