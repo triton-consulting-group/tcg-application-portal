@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify encrypted backup and restore using synthetic data
         run: bash backend/ops/backup/restore-drill.sh
 
@@ -32,7 +32,7 @@ jobs:
       id-token: write
     concurrency: tcg-nightly-backup
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.TCG_BACKUP_ROLE_ARN }}
