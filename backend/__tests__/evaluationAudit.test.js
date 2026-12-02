@@ -33,11 +33,11 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 test("corrections record prior and new grades with the evaluation's transaction and no free text", async () => {
-  await saveEvaluation(round, { applicationId: String(applicant), result: "Fail", notes: "corrected notes" }, actor, { assignedRoomOnly: true });
+  await saveEvaluation(round, { applicationId: String(applicant), result: "Fail", notes: "corrected notes" }, actor, { assignedRoomOnly: true, actorUid: "verified-grader" });
   expect(Room.exists).toHaveBeenCalledWith({ _id: group.roomId, roundId: round._id, cycle: round.cycle, casers: actor });
   expect(Evaluation.findOneAndUpdate.mock.calls[0][2].session).toBe(session);
   expect(AuditLog.create).toHaveBeenCalledWith([{
-    action: "evaluation.saved", actor, target: String(previous._id), cycle: round.cycle, roundId: round._id,
+    action: "evaluation.saved", actor, actorUid: "verified-grader", target: String(previous._id), cycle: round.cycle, roundId: round._id,
     applicationId: String(applicant), previous: "Pass", current: "Fail", notesChanged: true
   }], { session });
 });

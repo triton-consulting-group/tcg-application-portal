@@ -79,7 +79,7 @@ const finalizeRound = async (round, decisions, fingerprint, adminEmail) => {
 };
 
 // Other grading surfaces must call this function so a concurrent finalization cannot be bypassed.
-const saveEvaluation = async (round, { applicationId, result, notes = "" }, evaluator, { assignedRoomOnly = false } = {}) => {
+const saveEvaluation = async (round, { applicationId, result, notes = "" }, evaluator, { assignedRoomOnly = false, actorUid } = {}) => {
   if (!mongoose.isValidObjectId(applicationId) || !["Pass", "Fail"].includes(result) || typeof notes !== "string" || notes.length > 10000) throw httpError(400, "Provide an applicant, Pass or Fail, and notes of at most 10,000 characters.");
   return withRoundTransaction(round._id, async (locked, session) => {
     const group = await Group.findOne({ roundId: locked._id, cycle: locked.cycle, "members.applicationId": applicationId }).session(session);
@@ -96,7 +96,7 @@ const saveEvaluation = async (round, { applicationId, result, notes = "" }, eval
     const evaluation = await Evaluation.findOneAndUpdate(key, {
       $set: { cycle: locked.cycle, groupId: group._id, result, notes }
     }, { session, upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true });
-    await recordAudit({ action: "evaluation.saved", actor: evaluator, target: String(evaluation._id),
+    await recordAudit({ action: "evaluation.saved", actor: evaluator, ...(actorUid && { actorUid }), target: String(evaluation._id),
       cycle: locked.cycle, roundId: locked._id, applicationId, previous: previous?.result, current: result,
       notesChanged: (previous?.notes || "") !== notes }, session);
     return evaluation;

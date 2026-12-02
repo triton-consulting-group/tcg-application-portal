@@ -18,7 +18,7 @@ beforeAll((done) => {
 afterAll((done) => { server.close(done); });
 beforeEach(() => {
   jest.clearAllMocks();
-  mockVerifyIdToken.mockResolvedValue({ email: "board@example.test", email_verified: true });
+  mockVerifyIdToken.mockResolvedValue({ email: "board@example.test", email_verified: true, uid: "verified-grader" });
   Admin.findOne.mockResolvedValue({ email: "board@example.test", role: "super_admin" });
   editAssignment.mockResolvedValue({ groupId: "Tech-A-2" });
 });
@@ -61,8 +61,8 @@ test("an explicitly permitted grader uses the verified account and room restrict
   const round = { _id: "round", cycle: "2027-winter" };
   findRound.mockResolvedValue(round);
   Admin.findOne.mockResolvedValue({ role: "admin", permissions: { canGrade: true } });
-  const input = { applicationId: "abc", result: "Pass" };
+  const input = { applicationId: "abc", result: "Pass", actorUid: "unverified-id" };
   saveEvaluation.mockResolvedValue({ result: "Pass" });
   expect((await request("PUT", "/round/evaluations", input)).status).toBe(200);
-  expect(saveEvaluation).toHaveBeenCalledWith(round, input, "board@example.test", { assignedRoomOnly: true });
+  expect(saveEvaluation).toHaveBeenCalledWith(round, input, "board@example.test", { assignedRoomOnly: true, actorUid: "verified-grader" });
 });

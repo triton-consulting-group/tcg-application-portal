@@ -9,6 +9,7 @@ const actions = [
 const AuditLogSchema = new mongoose.Schema({
   action: { type: String, required: true, enum: actions },
   actor: { type: String, required: true, lowercase: true, trim: true },
+  actorUid: String,
   target: { type: String, required: true },
   cycle: String,
   roundId: mongoose.Schema.Types.ObjectId,

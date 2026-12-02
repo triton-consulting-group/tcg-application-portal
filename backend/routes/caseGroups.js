@@ -46,7 +46,11 @@ router.post("/round/finalize", requireSuperAdmin, handle(async (req, res) => res
 router.put("/round/evaluations", handle(async (req, res) => {
   const board = req.admin.role === "super_admin";
   if (!board && !req.admin.permissions?.canGrade) throw httpError(403, "Grading permission is required.");
-  const evaluation = await saveEvaluation(await requireRound(req), req.body, req.verifiedEmail, { assignedRoomOnly: !board });
+  if (!req.verifiedUid) throw httpError(401, "Grading requires a verified account ID.");
+  const evaluation = await saveEvaluation(await requireRound(req), req.body, req.verifiedEmail, {
+    assignedRoomOnly: !board,
+    actorUid: req.verifiedUid
+  });
   res.json(evaluation);
 }));
 
