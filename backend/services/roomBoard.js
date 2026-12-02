@@ -6,6 +6,7 @@ const Evaluation = require("../models/Evaluation");
 const CaseGroupEditLog = require("../models/CaseGroupEditLog");
 const config = require("../config/caseNightConfig");
 const { httpError } = require("./recruitmentRounds");
+const { summarizeGrades } = require("./gradeProgress");
 
 const sameId = (a, b) => String(a) === String(b);
 const scope = (round) => ({ cycle: round.cycle, roundId: round._id });
@@ -49,7 +50,8 @@ async function board(round, user, caseNightConfig) {
     user.role === "super_admin" ? Admin.find({ isActive: true }).select("name email -_id").sort({ name: 1 }).lean() : []
   ]);
   return { round, slots: slotsFor(round, groups, caseNightConfig), rooms, groups,
-    admins: admins.map(admin => ({ ...admin, email: lower(admin.email) })),
+    // Lowercase emails, and keep one entry if two admin records differ only in case.
+    admins: [...new Map(admins.map(admin => [lower(admin.email), { ...admin, email: lower(admin.email) }])).values()],
     canEdit: user.role === "super_admin" && round.status !== "finalized" };
 }
 
@@ -114,7 +116,9 @@ async function assignCasers(round, session, by, id, input, caseNightConfig) {
   const names = new Map(admins.map(admin => [admin.email, admin.name]));
   const label = slotsFor(round, await groupList(round, session), caseNightConfig)[room.timeSlot] || room.timeSlot;
   const bookings = await Room.find({ ...scope(round), _id: { $ne: room._id }, timeSlot: room.timeSlot, casers: { $in: emails } }).session(session).lean();
-  const warnings = bookings.flatMap(other => emails.filter(email => other.casers.includes(email)).map(email => ({
+  // Only warn about casers being added; existing double bookings were already confirmed.
+  const added = emails.filter(email => !current.has(email));
+  const warnings = bookings.flatMap(other => added.filter(email => other.casers.includes(email)).map(email => ({
     code: "double-booked", message: (names.get(email) || email) + " is already in " + other.location + " at " + label + "."
   })));
   checkWarnings(warnings, input.confirmWarnings);
@@ -172,7 +176,8 @@ async function autoPlacement(round, session, by, fingerprint) {
   return plan;
 }
 
-// Grades follow the progress board's rule: the board sees every room, graders only rooms they case.
+// Grades follow the progress board's rules: the board sees every room, graders only rooms they case,
+// and a grader sees an applicant's result only after casting their own vote (summarizeGrades).
 const canSeeGrades = (user, room, viewerEmail) => user.role === "super_admin" ||
   Boolean(user.permissions?.canGrade && room && viewerEmail && room.casers.includes(lower(viewerEmail)));
 
@@ -182,20 +187,21 @@ async function groupDetail(round, groupId, user, viewerEmail) {
   if (!group) throw httpError(404, "Group not found in this round.");
   const [room, grades] = await Promise.all([
     group.roomId && Room.findOne({ ...scope(round), _id: group.roomId }).select("location notes casers").lean(),
-    Evaluation.find({ ...scope(round), groupId: group._id }).select("applicationId result").lean()
+    Evaluation.find({ ...scope(round), groupId: group._id }).select("applicationId evaluator result").lean()
   ]);
   const showGrades = canSeeGrades(user, room, viewerEmail);
   const members = group.members.map(member => {
     const application = member.applicationId;
-    const results = [...new Set(grades.filter(grade => application && sameId(grade.applicationId, application._id)).map(grade => grade.result))];
-    const grade = results.length > 1 ? "Split decision" : results[0] || null;
+    const votes = grades.filter(grade => application && sameId(grade.applicationId, application._id));
+    const summary = summarizeGrades(votes, { viewerEmail, canSeeAll: user.role === "super_admin" });
+    const grade = !summary.counts ? null : summary.split ? "Split decision" : summary.counts.Pass ? "Pass" : "Fail";
     return { applicationId: application?._id, name: application?.fullName || member.applicantName, year: application?.studentYear,
       track: application?.candidateType || group.candidateType, cancelled: member.status === "Cancelled",
-      ...(showGrades ? { grade } : {}) };
+      ...(showGrades ? { graded: summary.gradeCount > 0, grade, myDecision: summary.myDecision } : {}) };
   });
   const active = members.filter(member => !member.cancelled);
   return { id: group._id, name: group.groupId, cycle: round.cycle, time: group.timeSlotDisplay, notes: group.notes || "", room: room || null,
-    members, gradesVisible: showGrades, total: active.length, graded: showGrades ? active.filter(member => member.grade).length : null,
+    members, gradesVisible: showGrades, total: active.length, graded: showGrades ? active.filter(member => member.graded).length : null,
     canEdit: user.role === "super_admin" && round.status !== "finalized" };
 }
 

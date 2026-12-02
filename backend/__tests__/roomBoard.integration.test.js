@@ -43,7 +43,7 @@ const local = uri && /^mongodb:\/\/(127\.0\.0\.1|localhost):\d+\//.test(uri);
     await Evaluation.create({ cycle: round.cycle, roundId: round._id, groupId: group._id, applicationId: insertedId, evaluator: by, result: "Pass" });
     const details = await groupDetail(round, group._id, { role: "super_admin" }, by);
     expect(details).toMatchObject({ name: "Tech-A-1", room: { location: "Room A" }, graded: 1, total: 1, notes: "Board note", canEdit: true });
-    expect(details.members).toEqual([{ applicationId: insertedId, name: "Synthetic Person", year: "2nd", track: "Tech", cancelled: false, grade: "Pass" }]);
+    expect(details.members).toEqual([{ applicationId: insertedId, name: "Synthetic Person", year: "2nd", track: "Tech", cancelled: false, graded: true, grade: "Pass", myDecision: "Pass" }]);
     const hidden = await groupDetail(round, group._id, { role: "admin" }, "someone@example.test");
     expect(hidden).toMatchObject({ gradesVisible: false, graded: null, canEdit: false });
     expect(hidden.members[0]).not.toHaveProperty("grade");

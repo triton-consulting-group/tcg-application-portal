@@ -39,3 +39,9 @@ test("saving notes on a group without any sends an empty string", async () => {
   expect(saveNotes).toHaveBeenCalledWith("");
   expect(await screen.findByText("Notes saved.")).toBeInTheDocument();
 });
+test("a grader who hasn't voted sees that a member is graded but not the result", () => {
+  render(<GroupDetails group={{ ...group, gradesVisible: true, graded: 1, total: 1,
+    members: [{ applicationId: "a", name: "Avery", graded: true, grade: null }] }} />);
+  expect(screen.getByText("Graded")).toBeInTheDocument();
+  expect(screen.queryByText(/Pass|Fail/)).not.toBeInTheDocument();
+});

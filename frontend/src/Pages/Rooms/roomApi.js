@@ -28,8 +28,10 @@ export function useBoardData(path) {
       const next = await roomRequest("get", path);
       if (id === sequence.current) setData(next);
     } catch (err) {
-      // Keep the last good data so a failed refresh after a save doesn't wipe the page.
-      if (id === sequence.current) setError(displayError(err));
+      // Keep the last good data on a failed refresh, but clear it when access is lost or the record is gone.
+      if (id !== sequence.current) return;
+      setError(displayError(err));
+      if ([401, 403, 404].includes(err?.response?.status)) setData(null);
     }
   }, [path]);
   useEffect(() => {

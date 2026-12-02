@@ -90,30 +90,49 @@ test("admins stored with capital letters can be assigned and are saved lowercase
   expect(room.casers).toEqual(["casey@example.test"]);
 });
 describe("group detail grades", () => {
-  const detailRoom = { location: "Hall", notes: "", casers: ["caser@example.test"] };
+  const detailRoom = { location: "Hall", notes: "", casers: ["caser@example.test", "other-caser@example.test"] };
   const member = (id, status) => ({ applicationId: { _id: id, fullName: "Person " + id }, applicantName: "P", status });
+  const grader = { role: "admin", permissions: { canGrade: true } };
   beforeEach(() => {
     jest.spyOn(Group, "findOne").mockReturnValue({ populate: () => ({ lean: async () => ({ _id: "g1", groupId: "Tech-A-1", roomId: "r1",
       candidateType: "Tech", members: [member("a"), member("b"), member("c", "Cancelled")] }) }) });
     jest.spyOn(Room, "findOne").mockReturnValue({ select: () => ({ lean: async () => detailRoom }) });
     jest.spyOn(require("../models/Evaluation"), "find").mockReturnValue({ select: () => ({ lean: async () => [
-      { applicationId: "a", result: "Pass" }, { applicationId: "c", result: "Fail" }] }) });
+      { applicationId: "a", evaluator: "other-caser@example.test", result: "Pass" },
+      { applicationId: "b", evaluator: "caser@example.test", result: "Fail" },
+      { applicationId: "b", evaluator: "other-caser@example.test", result: "Pass" },
+      { applicationId: "c", evaluator: "other-caser@example.test", result: "Fail" }] }) });
   });
-  test("the board sees grades, and cancelled members do not count toward progress", async () => {
+  test("the board sees every result, and cancelled members do not count toward progress", async () => {
     const detail = await service.groupDetail(round, "g1", { role: "super_admin" }, "board@example.test");
-    expect(detail).toMatchObject({ gradesVisible: true, graded: 1, total: 2, notes: "" });
-    expect(detail.members.map(m => [m.grade, m.cancelled])).toEqual([["Pass", false], [null, false], ["Fail", true]]);
+    expect(detail).toMatchObject({ gradesVisible: true, graded: 2, total: 2, notes: "" });
+    expect(detail.members.map(m => [m.grade, m.cancelled])).toEqual([["Pass", false], ["Split decision", false], ["Fail", true]]);
   });
-  test("a grader assigned to the room sees grades", async () => {
-    const detail = await service.groupDetail(round, "g1", { role: "admin", permissions: { canGrade: true } }, "Caser@Example.test");
-    expect(detail).toMatchObject({ gradesVisible: true, graded: 1 });
+  test("a room grader sees others' results only for applicants they have voted on", async () => {
+    const detail = await service.groupDetail(round, "g1", grader, "Caser@Example.test");
+    expect(detail).toMatchObject({ gradesVisible: true, graded: 2, total: 2 });
+    expect(detail.members[0]).toMatchObject({ graded: true, grade: null, myDecision: null });
+    expect(detail.members[1]).toMatchObject({ graded: true, grade: "Split decision", myDecision: "Fail" });
   });
   test.each([
     ["an admin without grading permission", { role: "admin" }, "caser@example.test"],
-    ["a grader from another room", { role: "admin", permissions: { canGrade: true } }, "other@example.test"]
+    ["a grader from another room", grader, "outsider@example.test"]
   ])("%s does not see grades", async (_label, user, email) => {
     const detail = await service.groupDetail(round, "g1", user, email);
     expect(detail).toMatchObject({ gradesVisible: false, graded: null, total: 2 });
-    expect(detail.members.every(m => !("grade" in m))).toBe(true);
+    expect(detail.members.every(m => !("grade" in m) && !("graded" in m))).toBe(true);
   });
+});
+test("editing casers only warns about newly added double bookings", async () => {
+  const room = setupRoom({ casers: ["kept@example.test", "dropped@example.test"] });
+  jest.spyOn(Room, "findOne").mockReturnValue({ session: async () => room });
+  jest.spyOn(Room, "find").mockReturnValue(lean([setupRoom({ _id: "r2", casers: ["kept@example.test", "new@example.test"] })]));
+  jest.spyOn(Admin, "find").mockReturnValue(adminRows([{ email: "kept@example.test", name: "Kept", isActive: true },
+    { email: "new@example.test", name: "New", isActive: true }]));
+  jest.spyOn(CaseGroupEditLog, "create").mockResolvedValue([]);
+  noGroups();
+  await service.assignCasers(round, session, by, "r1", { casers: ["kept@example.test"] });
+  expect(room.casers).toEqual(["kept@example.test"]);
+  await expect(service.assignCasers(round, session, by, "r1", { casers: ["kept@example.test", "new@example.test"] }))
+    .rejects.toMatchObject({ status: 409, warnings: [{ message: expect.stringMatching(/^New is already in/) }] });
 });
