@@ -1,3 +1,4 @@
+jest.mock("../services/portalSettings");
 jest.mock("../services/auditLog");
 const mockVerifyIdToken = jest.fn();
 const mockSave = jest.fn();

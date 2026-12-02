@@ -18,6 +18,7 @@ const {
 } = require("../services/dbBackups/format");
 const restore = require("../services/dbBackups/restore");
 const { encryptForRecipient } = require("../services/dbBackups/crypto");
+const { assertRestorableCollection, guardApplicationRestore } = require("../services/dbBackups/restorePolicy");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A nightly backup older than this means at least one night was missed
@@ -55,9 +56,9 @@ const parseJobRequest = (body = {}, now = new Date()) => {
   return { runAt, note: note.trim() };
 };
 
-// Any app collection can be restored (super admins only); system collections never
-const restorableCollection = (name) => {
+const restorableCollection = (name, forWrite = false) => {
   if (!isCollectionName(name)) throw httpError(400, "That isn't a valid kind of record.");
+  if (forWrite) assertRestorableCollection(name);
   return name;
 };
 
@@ -92,7 +93,7 @@ const requestedRecords = (body = {}) => {
   const seen = new Set();
   return list.map((r) => {
     if (!r || typeof r !== "object") throw httpError(400, "Invalid record in the restore request.");
-    const collection = restorableCollection(r.collection);
+    const collection = restorableCollection(r.collection, true);
     recordId(r.id);
     const key = `${collection}\u0000${r.id}`;
     if (seen.has(key)) throw httpError(400, "The same record is listed twice.");
@@ -219,13 +220,11 @@ const createBackupsRouter = ({
   router.get("/live/:collection", sendLive);
   router.get("/live/:collection/:id", sendLive);
 
-  // Runs `work(session)` in one transaction when several records change together; a single record
-  // needs none (its write is already conditional on what was previewed)
+  // Even one restored record and its append-only audit entry commit together.
   const inTransaction = async (count, work) => {
-    if (count === 1) return work(undefined);
     const appDb = getAppDb();
     if (!(await supportsTransactions(appDb))) {
-      throw httpError(409, "Restoring several records together needs a database that supports transactions (Atlas does). Restore them one at a time instead.");
+      throw httpError(409, "Restoring records needs a database that supports transactions (Atlas does), including the audit entry.");
     }
     const session = appDb.client.startSession();
     try {
@@ -290,7 +289,12 @@ const createBackupsRouter = ({
 
       const afters = await inTransaction(prepared.length, async (session) => {
         const results = [];
-        for (const p of prepared) results.push(await restore.applyPlan(p.target, p.plan, p.liveDoc, session));
+        for (const p of prepared) {
+          if (p.r.collection === "applications") await guardApplicationRestore(getAppDb(), recordId(p.r.id), p.liveDoc, restore.resultOf(p.plan, p.liveDoc), session);
+          results.push(await restore.applyPlan(p.target, p.plan, p.liveDoc, session));
+        }
+        await getAppDb().collection("auditlogs").insertOne({ action: "backup.restored", actor: by(req),
+          ...(req.verifiedUid ? { actorUid: req.verifiedUid } : {}), target: String(backupId), count: prepared.length, at: new Date() }, { session });
         return results;
       });
 
@@ -356,6 +360,7 @@ const createBackupsRouter = ({
       const steps = [];
       for (let i = 0; i < records.length; i++) {
         const r = records[i];
+        restorableCollection(r.collection, true);
         let previousDoc = null;
         if (r.previousHash) {
           if (typeof sent[i] !== "string" || sha256(sent[i]) !== r.previousHash) {
@@ -370,13 +375,14 @@ const createBackupsRouter = ({
         if (restore.recordHash(live) !== r.afterHash) {
           throw httpError(409, `${r.collection} ${r.recordId} changed after the restore, so it can't be undone safely.`);
         }
-        steps.push({ target, live, previousDoc });
+        steps.push({ target, live, previousDoc, collection: r.collection, id: recordId(r.recordId) });
       }
       if (!(await store.markUndone(db, entry._id, by(req)))) throw httpError(409, "This restore was already undone.");
 
       try {
         await inTransaction(steps.length, async (session) => {
-          for (const { target, live, previousDoc } of steps) {
+          for (const { target, live, previousDoc, collection, id } of steps) {
+            if (collection === "applications") await guardApplicationRestore(appDb, id, live, previousDoc, session);
             const result = previousDoc
               ? await target.replaceOne(live, previousDoc, { session })
               : await target.deleteOne(live, { session });
@@ -384,6 +390,8 @@ const createBackupsRouter = ({
               throw httpError(409, "A record changed after the restore, so it can't be undone safely.");
             }
           }
+          await appDb.collection("auditlogs").insertOne({ action: "backup.restore-undone", actor: by(req),
+            ...(req.verifiedUid ? { actorUid: req.verifiedUid } : {}), target: String(entry._id), count: steps.length, at: new Date() }, { session });
         });
       } catch (err) {
         await store.unmarkUndone(db, entry._id);

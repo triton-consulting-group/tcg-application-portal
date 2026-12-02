@@ -79,8 +79,8 @@ const finalizeRound = async (round, decisions, fingerprint, adminEmail) => {
 };
 
 // Other grading surfaces must call this function so a concurrent finalization cannot be bypassed.
-const saveEvaluation = async (round, { applicationId, result, notes = "" }, evaluator, { assignedRoomOnly = false, actorUid } = {}) => {
-  if (!mongoose.isValidObjectId(applicationId) || !["Pass", "Fail"].includes(result) || typeof notes !== "string" || notes.length > 10000) throw httpError(400, "Provide an applicant, Pass or Fail, and notes of at most 10,000 characters.");
+const saveEvaluation = async (round, { applicationId, result, notes }, evaluator, { assignedRoomOnly = false, actorUid } = {}) => {
+  if (!mongoose.isValidObjectId(applicationId) || !["Pass", "Fail"].includes(result) || (notes !== undefined && (typeof notes !== "string" || notes.length > 10000))) throw httpError(400, "Provide an applicant, Pass or Fail, and notes of at most 10,000 characters.");
   return withRoundTransaction(round._id, async (locked, session) => {
     const group = await Group.findOne({ roundId: locked._id, cycle: locked.cycle, "members.applicationId": applicationId }).session(session);
     if (!group || group.members.find((m) => String(m.applicationId) === String(applicationId))?.status === "Cancelled") throw httpError(404, "Applicant is not assigned to this round.");
@@ -92,13 +92,14 @@ const saveEvaluation = async (round, { applicationId, result, notes = "" }, eval
     const key = { roundId: locked._id, applicationId, evaluator: evaluator.toLowerCase() };
     const previous = await Evaluation.findOne(key).session(session);
     if (previous?.locked) throw httpError(409, "This evaluation is locked.");
-    if (previous && previous.result === result && previous.notes === notes && String(previous.groupId) === String(group._id)) return previous;
+    const savedNotes = notes === undefined ? previous?.notes || "" : notes;
+    if (previous && previous.result === result && previous.notes === savedNotes && String(previous.groupId) === String(group._id)) return previous;
     const evaluation = await Evaluation.findOneAndUpdate(key, {
-      $set: { cycle: locked.cycle, groupId: group._id, result, notes }
+      $set: { cycle: locked.cycle, groupId: group._id, result, notes: savedNotes }
     }, { session, upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true });
     await recordAudit({ action: "evaluation.saved", actor: evaluator, ...(actorUid && { actorUid }), target: String(evaluation._id),
       cycle: locked.cycle, roundId: locked._id, applicationId, previous: previous?.result, current: result,
-      notesChanged: (previous?.notes || "") !== notes }, session);
+      notesChanged: (previous?.notes || "") !== savedNotes }, session);
     return evaluation;
   });
 };

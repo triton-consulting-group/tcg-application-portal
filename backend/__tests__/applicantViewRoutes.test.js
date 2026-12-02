@@ -1,3 +1,4 @@
+jest.mock("../services/portalSettings");
 // SOW S-1: the applicant-facing routes return only applicant-owned fields, never board comments or
 // status history, while admin routes keep returning everything. Uses the real Application model;
 // only its database calls are stubbed.
@@ -83,8 +84,9 @@ const storedDocument = (overrides = {}) => Application.hydrate({
 const expectApplicantView = (body) => {
   expect(body).not.toHaveProperty("comments");
   expect(body).not.toHaveProperty("statusHistory");
+  expect(body).not.toHaveProperty("status");
   expect(body).not.toHaveProperty("__v");
-  for (const key of Object.keys(body)) expect(APPLICANT_VISIBLE_FIELDS).toContain(key);
+  for (const key of Object.keys(body)) expect([...APPLICANT_VISIBLE_FIELDS, "canEdit"]).toContain(key);
   const text = JSON.stringify(body);
   expect(text).not.toContain("internal note");
   expect(text).not.toContain("strong reasoning");
@@ -122,11 +124,12 @@ describe("GET /email/:email (applicant reads their application)", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expectApplicantView(body);
-    expect(Object.keys(body).sort()).toEqual([...APPLICANT_VISIBLE_FIELDS].sort());
+    expect(Object.keys(body).sort()).toEqual([...APPLICANT_VISIBLE_FIELDS, "canEdit"].sort());
     expect(body).toEqual({
       ...applicantFields(),
       _id: APP_ID,
-      status: "Case Night - Yes",
+      canEdit: true,
+      cycle: "2026-fall",
       createdAt: "2026-10-01T00:00:00.000Z",
       updatedAt: "2026-10-02T00:00:00.000Z",
     });
@@ -136,7 +139,7 @@ describe("GET /email/:email (applicant reads their application)", () => {
     const res = await send("GET", `/email/${EMAIL.toUpperCase()}`);
     expect(res.status).toBe(200);
     expectApplicantView(await res.json());
-    expect(Application.findOne).toHaveBeenCalledWith({ email: EMAIL });
+    expect(Application.findOne).toHaveBeenCalledWith({ email: EMAIL, cycle: "2026-fall" });
   });
 
   test("works for an application with no comments or history yet", async () => {
@@ -145,7 +148,7 @@ describe("GET /email/:email (applicant reads their application)", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expectApplicantView(body);
-    expect(body.status).toBe("Under Review");
+    expect(body.canEdit).toBe(true);
   });
 
   test("is 404 when there is no application", async () => {
@@ -199,7 +202,7 @@ describe("PUT /email/:email (applicant edits their application)", () => {
     const body = await res.json();
     expectApplicantView(body.application);
     expect(body.application).toEqual(expect.objectContaining({
-      fullName: "Renamed Applicant", major: "Math", phoneNumber: "+18585550199", status: "Case Night - Yes"
+      fullName: "Renamed Applicant", major: "Math", phoneNumber: "+18585550199", canEdit: true
     }));
   });
 
@@ -223,11 +226,11 @@ describe("PUT /email/:email (applicant edits their application)", () => {
     });
     expect(res.status).toBe(200);
     const [filter, update] = Application.findOneAndUpdate.mock.calls[0];
-    expect(filter).toEqual({ email: EMAIL });
+    expect(filter).toMatchObject({ email: EMAIL, cycle: "2026-fall", status: { $nin: ["Accepted", "Rejected", "Final Interview - Yes"] } });
     expect(update).not.toHaveProperty("status");
     expect(update).not.toHaveProperty("comments");
     expect(update).not.toHaveProperty("statusHistory");
-    expect((await res.json()).application.status).toBe("Case Night - Yes");
+    expect((await res.json()).application).not.toHaveProperty("status");
   });
 
   test("is 404 when there is no application, without updating", async () => {
@@ -268,7 +271,7 @@ describe("POST / (applicant submits)", () => {
     const body = await response.json();
     expectApplicantView(body.application);
     expect(body.application).toEqual(expect.objectContaining({
-      email, fullName: "Test Applicant", phoneNumber: "+18585550123", status: "Under Review"
+      email, fullName: "Test Applicant", phoneNumber: "+18585550123", canEdit: true
     }));
     expect(body.application._id).toMatch(/^[0-9a-f]{24}$/);
   });

@@ -1,3 +1,4 @@
+jest.mock("../services/portalSettings");
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
@@ -131,7 +132,7 @@ describe("upload failures", () => {
     expect(res.status).toBe(500);
     expect(body.error).toBe(UPLOAD_FAILED);
     expect(body.error).not.toMatch(/rename|special characters/i);
-    expect(Application.findOne).not.toHaveBeenCalled();
+    expect(Application.findOne).toHaveBeenCalledWith({ cycle: "2026-fall", email: "applicant@ucsd.edu" });
     expect(Application.findOneAndUpdate).not.toHaveBeenCalled();
   });
 

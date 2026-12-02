@@ -1,4 +1,4 @@
-const { getActiveCycle } = require("../config/cycleConfig");
+const { readActiveCycle } = require("../config/cycleConfig");
 const mongoose = require("mongoose");
 const Application = require("../models/Application");
 const fs = require("fs");
@@ -7,10 +7,10 @@ require("dotenv").config();
 
 const exportAllApplicants = async () => {
   try {
-    const cycle = getActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
     // Connect to MongoDB
     await mongoose.connect(process.env.MONGO_URI);
+    const cycle = await readActiveCycle();
+    console.log(`Recruitment cycle: ${cycle}`);
     console.log("Connected to MongoDB");
 
     // Get all applications

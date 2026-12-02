@@ -6,19 +6,18 @@ const router = express.Router();
 const { withAuditTransaction, recordAudit, fileReference } = require("../services/auditLog");
 const Application = require("../models/Application");
 const { getActiveCycle, selectCycle } = require("../config/cycleConfig");
-const CaseGroupAssignment = require("../models/CaseGroupAssignment");
-const CaseGroupEditLog = require("../models/CaseGroupEditLog");
-const DeletedApplication = require("../models/DeletedApplication");
 const { summaryPipeline } = require("../services/applicationSummary");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
-const { checkAdminPermission, requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, requireSuperAdmin, getVerifiedEmail } = require("../middleware/adminPermissions");
+const { requireApplicationEditPermission, requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, requireSuperAdmin, getVerifiedEmail } = require("../middleware/adminPermissions");
 const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
-const { requireFileAccess, toFileKey } = require("../middleware/fileAccess");
-const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, deleteFile, isS3Configured, getSignedUrl } = require("../config/s3Config");
+const { requireFileAccess } = require("../middleware/fileAccess");
+const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured, getSignedUrl } = require("../config/s3Config");
 const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
 const { extensionOf, resolveFamily, isFamilyAllowedForField, fieldRejectionMessage } = require("../utils/fileSignature");
 const { withSignatureCheck, uploadRejected } = require("../utils/signatureStorage");
+const { createLocalFileUrl, serveLocalFile } = require("../services/localFiles");
+const { scopeApplicationRead, requireApplicationExport } = require("../middleware/applicationAccess");
 const { loadSettings } = require("../services/portalSettings");
 router.use(loadSettings);
 const { normalizePhone } = require("../utils/phone");
@@ -223,7 +222,7 @@ const requireSignedInApplicant = async (req, res, next) => {
 const rejectLockedApplication = async (req, res, next) => {
   try {
     addNoStore(res);
-    const applicationKey = { cycle: getActiveCycle(), email: req.params.email.toLowerCase() };
+    const applicationKey = { cycle: getActiveCycle(req), email: req.params.email.toLowerCase() };
     const application = await Application.findOne(applicationKey);
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
@@ -281,6 +280,7 @@ const handleUploadError = (error, req, res, next) => {
 
 // Best-effort: runs after the response is sent; a failure is recorded, never thrown
 async function sendConfirmationEmail(application) {
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_APP_PASSWORD) return;
   try {
     const result = await emailService.sendApplicationConfirmation(application);
     await Application.updateOne({ _id: application._id }, { $set: result.success
@@ -320,7 +320,7 @@ router.post(
 
       // Create application
       const newApplication = new Application({
-        cycle: getActiveCycle(),
+        cycle: getActiveCycle(req),
         email: req.applicantEmail, // from the verified sign-in, never the form
         fullName: req.body.fullName,
         phoneNumber,
@@ -420,14 +420,14 @@ router.get("/deadline-status", (req, res) => {
 });
 
 // Cycle-scoped lightweight dashboard summaries.
-router.get("/summaries", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res, next) => {
-  try { addNoStore(res); res.json(await Application.aggregate(summaryPipeline({ cycle: req.cycle }))); } catch (error) { next(error); }
+router.get("/summaries", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res, next) => {
+  try { addNoStore(res); res.json(await Application.aggregate(summaryPipeline({ cycle: req.cycle, ...req.applicationReadFilter }))); } catch (error) { next(error); }
 });
 
 router.get("/cycles", requireAdminAuth, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
-    const activeCycle = getActiveCycle();
+    const activeCycle = getActiveCycle(req);
     const cycles = await Application.distinct("cycle");
     res.json({ activeCycle, cycles: [...new Set([activeCycle, ...cycles.filter(Boolean)])].sort().reverse() });
   } catch (error) {
@@ -436,10 +436,10 @@ router.get("/cycles", requireAdminAuth, generalApiLimiter, async (req, res) => {
 });
 
 // All applications (array only)
-router.get("/all", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
+router.get("/all", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
-    const applications = await Application.find({ cycle: req.cycle }).sort({ createdAt: -1 }).lean();
+    const applications = await Application.find({ cycle: req.cycle, ...req.applicationReadFilter }).sort({ createdAt: -1 }).lean();
     res.json(applications);
   } catch (error) {
     console.error("❌ Error fetching all applications:", error);
@@ -448,7 +448,7 @@ router.get("/all", requireAdminAuth, selectCycle, generalApiLimiter, async (req,
 });
 
 // Paginated list
-router.get("/", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
+router.get("/", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const page = parseInt(req.query.page) || 1;
@@ -456,8 +456,8 @@ router.get("/", requireAdminAuth, selectCycle, generalApiLimiter, async (req, re
     const maxLimit = 200;
     const actualLimit = Math.min(limit, maxLimit);
     const skip = (page - 1) * actualLimit;
-    const totalApplications = await Application.countDocuments({ cycle: req.cycle });
-    const applications = await Application.find({ cycle: req.cycle })
+    const totalApplications = await Application.countDocuments({ cycle: req.cycle, ...req.applicationReadFilter });
+    const applications = await Application.find({ cycle: req.cycle, ...req.applicationReadFilter })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(actualLimit)
@@ -485,6 +485,9 @@ router.get("/", requireAdminAuth, selectCycle, generalApiLimiter, async (req, re
   }
 });
 
+// A local file is served only through a short-lived capability issued below.
+router.get("/local-file/:key", serveLocalFile);
+
 // Signed file URL - admins, or the applicant who owns the file
 router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res) => {
   try {
@@ -492,7 +495,7 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
     const s3Key = req.fileKey; // normalized and authorized by requireFileAccess
     const url = isS3Configured()
       ? await getSignedUrl(s3Key, 3600)
-      : `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}`;
+      : createLocalFileUrl(s3Key);
     await recordAudit({ action: "file.link", actor: req.verifiedEmail, target: fileReference(s3Key) });
     res.json({ url });
   } catch (error) {
@@ -504,7 +507,7 @@ router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res)
 router.get("/email/:email/schedule", verifyFirebaseOwner, generalApiLimiter, async (req, res, next) => {
   try {
     addNoStore(res);
-    const schedules = await applicantSchedule(getActiveCycle(), req.verifiedEmail);
+    const schedules = await applicantSchedule(getActiveCycle(req), req.verifiedEmail);
     res.json({ schedules });
   } catch (error) {
     next(error);
@@ -516,7 +519,7 @@ router.get("/email/:email", verifyFirebaseOwner, generalApiLimiter, async (req, 
   try {
     addNoStore(res);
     const { email } = req.params;
-    const application = await Application.findOne({ cycle: getActiveCycle(), email: email.toLowerCase() });
+    const application = await Application.findOne({ cycle: getActiveCycle(req), email: email.toLowerCase() });
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
     }
@@ -527,7 +530,7 @@ router.get("/email/:email", verifyFirebaseOwner, generalApiLimiter, async (req, 
   }
 });
 
-router.get("/export-by-status", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
+router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicationExport, generalApiLimiter, async (req, res) => {
   try {
     let { statuses } = req.query;
     
@@ -616,7 +619,7 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, generalApiLimiter
 });
 
 // By ID - require admin authentication
-router.get("/:id", requireAdminAuth, selectCycle, generalApiLimiter, async (req, res) => {
+router.get("/:id", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const { id } = req.params;
@@ -637,6 +640,8 @@ router.get("/:id", requireAdminAuth, selectCycle, generalApiLimiter, async (req,
       });
     }
     
+    const allowed = req.applicationReadFilter?._id?.$in;
+    if (allowed && !allowed.some(value => String(value) === id)) return res.status(404).json({ error: "Application not found." });
     const application = await Application.findOne({ _id: id, cycle: req.cycle });
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this ID." });
@@ -748,7 +753,7 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
 });
 
 // Admin correction of an applicant's phone number
-router.patch("/:id/phone", checkAdminPermission("canEditApplications"), selectCycle, async (req, res) => {
+router.patch("/:id/phone", requireApplicationEditPermission, selectCycle, async (req, res) => {
   try {
     addNoStore(res);
     const phoneNumber = normalizePhone(req.body.phoneNumber);
@@ -859,50 +864,17 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, select
   }
 });
 
-// Super admins only: permanently delete an application, its case group spot, and its uploaded files
-router.delete("/:id", requireAdminAuth, requireSuperAdmin, generalApiLimiter, async (req, res) => {
+// Deletion uses the same normalized records as scheduling and grading.
+router.delete("/:id", requireAdminAuth, requireSuperAdmin, selectCycle, generalApiLimiter, async (req, res) => {
+  addNoStore(res);
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "Invalid application id." });
+  if (req.body?.confirmation !== req.params.id) return res.status(400).json({ error: "Confirm the application id before deleting." });
   try {
-    addNoStore(res);
-    const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ error: "❌ Invalid application id." });
-    }
-
-    const application = await Application.findById(id).lean();
-    if (!application) {
-      return res.status(404).json({ error: "❌ Application not found" });
-    }
-    const assignments = await CaseGroupAssignment.find({ applicationId: application._id }).lean();
-
-    // Save a copy first; if this fails, nothing has been deleted yet
-    await DeletedApplication.create({ application, caseGroupAssignments: assignments, deletedBy: req.admin.email });
-
-    const deleted = await Application.findByIdAndDelete(id);
-    if (!deleted) {
-      return res.status(404).json({ error: "❌ Application not found" }); // someone else just deleted it
-    }
-
-    // Take them out of their case group, logged the same way as a hand removal
-    if (assignments.length > 0) {
-      await CaseGroupAssignment.deleteMany({ applicationId: application._id });
-      await CaseGroupEditLog.insertMany(assignments.map((a) => ({
-        action: "remove", applicationId: a.applicationId, applicantName: a.applicantName, from: a.groupId, by: req.admin.email
-      })));
-    }
-
-    // Best-effort: a file that fails to delete is logged by deleteFile and doesn't block the delete
-    if (isS3Configured()) {
-      for (const field of ["resume", "transcript", "image"]) {
-        const key = toFileKey(application[field]);
-        if (key) await deleteFile(key);
-      }
-    }
-
-    console.log("Application deleted", { applicationId: id, deletedBy: req.admin.email });
-    res.json({ message: "✅ Application deleted successfully" });
+    const result = await require("../services/applicantCleanup").deleteApplicant(req.params.id, req.cycle, req.verifiedEmail);
+    res.json({ message: "Application deleted. Uploaded file cleanup is queued.", ...result });
   } catch (error) {
-    console.error("❌ Error deleting application:", error);
-    res.status(500).json({ error: "❌ Failed to delete application." });
+    if (!error.status) console.error("Application deletion failed:", error.code || error.name);
+    res.status(error.status || 500).json({ error: error.status ? error.message : "Unable to delete the application." });
   }
 });
 

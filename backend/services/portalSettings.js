@@ -1,5 +1,6 @@
 const Settings = require("../models/PortalSettings");
 const defaults = require("../config/portalSettingsDefaults");
+const { CYCLE_PATTERN } = require("../config/cycleConfig");
 
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
 const object = value => value && typeof value === "object" && !Array.isArray(value);
@@ -21,7 +22,8 @@ const integer = (value, name, max) => {
 };
 
 function validate(values) {
-  keys(values, ["cycleName", "window", "caseNight", "wording"], "settings");
+  keys(values, ["activeCycle", "cycleName", "window", "caseNight", "wording"], "settings");
+  if (typeof values.activeCycle !== "string" || !CYCLE_PATTERN.test(values.activeCycle)) fail("Active cycle must be a lowercase cycle ID, such as 2027-winter.");
   keys(values.window, Object.keys(defaults.window), "application window");
   keys(values.caseNight, Object.keys(defaults.caseNight), "Case Night");
   keys(values.wording, Object.keys(defaults.wording), "form wording");
@@ -34,6 +36,7 @@ function validate(values) {
   const end = date(values.window.applicationDeadline, "Deadline");
   if (Date.parse(start) >= Date.parse(end)) fail("The deadline must be after opening time.");
   return {
+    activeCycle: values.activeCycle,
     cycleName: text(values.cycleName, "Cycle display name", 100),
     window: {
       isActive: values.window.isActive, applicationStart: start, applicationDeadline: end,
@@ -52,7 +55,8 @@ function validate(values) {
 
 async function readSettings() {
   const saved = await Settings.findById("portal").lean();
-  return saved ? { revision: saved.revision, values: saved.values } : { revision: 0, values: JSON.parse(JSON.stringify(defaults)) };
+  const values = saved ? { ...defaults, ...saved.values } : JSON.parse(JSON.stringify(defaults));
+  return { revision: saved?.revision || 0, values };
 }
 
 // Each request gets one snapshot. Never mutate a module-global configuration.

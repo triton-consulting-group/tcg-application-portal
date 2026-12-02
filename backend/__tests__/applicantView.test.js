@@ -5,7 +5,7 @@ const { APPLICANT_VISIBLE_FIELDS, toApplicantView } = require("../utils/applican
 
 // Schema fields that only the board may read. Every schema field must be in exactly one of
 // APPLICANT_VISIBLE_FIELDS or this list, so a new field forces a deliberate choice.
-const BOARD_ONLY_FIELDS = ["comments", "statusHistory", "__v"];
+const BOARD_ONLY_FIELDS = ["comments", "statusHistory", "status", "confirmationEmailSent", "confirmationEmailSentAt", "confirmationEmailError", "__v"];
 
 const APP_ID = new mongoose.Types.ObjectId("64b000000000000000000001");
 const COMMENT_ID = new mongoose.Types.ObjectId("64b0000000000000000000c1");
@@ -25,10 +25,10 @@ const applicantFields = () => ({
   resume: "/uploads/resume.pdf",
   transcript: null,
   image: null,
-  status: "Case Night - Yes",
 });
 
 const boardFields = () => ({
+  status: "Case Night - Yes",
   statusHistory: [{ status: "Case Night - Yes", changedBy: "board@ucsd.edu", changedAt: new Date("2026-10-03"), notes: "strong reasoning" }],
   comments: [{ _id: COMMENT_ID, comment: "internal note", commentedBy: "board@ucsd.edu", commentedAt: new Date("2026-10-03"), adminName: "Board Member" }],
 });
@@ -80,7 +80,7 @@ describe("allowlist", () => {
 describe("toApplicantView", () => {
   test("returns exactly the applicant-visible fields of a stored document", () => {
     const view = toApplicantView(storedDocument());
-    expect(Object.keys(view).sort()).toEqual([...APPLICANT_VISIBLE_FIELDS].sort());
+    expect(Object.keys(view).sort()).toEqual([...APPLICANT_VISIBLE_FIELDS, "canEdit"].sort());
     expectNoBoardData(view);
   });
 
@@ -113,7 +113,7 @@ describe("toApplicantView", () => {
     expect(fresh.toObject()).toHaveProperty("comments");
     const view = toApplicantView(fresh);
     expectNoBoardData(view);
-    expect(view.status).toBe("Under Review");
+    expect(view.canEdit).toBe(true);
   });
 
   test("filters a plain object such as a .lean() query result", () => {
@@ -130,7 +130,7 @@ describe("toApplicantView", () => {
 
   test("keeps null file fields (the frontend checks them) and omits fields that are missing", () => {
     const view = toApplicantView({ email: "applicant@ucsd.edu", resume: null });
-    expect(view).toEqual({ email: "applicant@ucsd.edu", resume: null });
+    expect(view).toEqual({ email: "applicant@ucsd.edu", resume: null, canEdit: true });
   });
 
   test("does not modify the object it is given", () => {

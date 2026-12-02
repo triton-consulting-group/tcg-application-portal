@@ -1,11 +1,11 @@
 // Fields an applicant may read back about their own application. Board-only data
 // (comments, statusHistory) must never reach the applicant, so this is an allowlist:
 // a field added to the model later stays hidden until someone adds it here.
-// status stays for now because the view page uses it to lock editing; see SOW B-10.
+const { isApplicationLocked } = require("./applicationStatus");
 const APPLICANT_VISIBLE_FIELDS = Object.freeze([
   "_id", "email", "fullName", "phoneNumber", "studentYear", "major", "appliedBefore",
   "candidateType", "reason", "zombieAnswer", "additionalInfo", "caseNightPreferences",
-  "resume", "transcript", "image", "status", "createdAt", "updatedAt",
+  "resume", "transcript", "image", "cycle", "createdAt", "updatedAt",
 ]);
 
 // Returns a plain object with only the applicant-visible fields of a Mongoose document or plain object.
@@ -16,6 +16,7 @@ const toApplicantView = (application) => {
   for (const field of APPLICANT_VISIBLE_FIELDS) {
     if (source[field] !== undefined) view[field] = source[field];
   }
+  view.canEdit = !isApplicationLocked(source.status);
   return view;
 };
 

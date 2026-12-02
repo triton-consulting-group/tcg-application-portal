@@ -1,3 +1,4 @@
+jest.mock("../services/portalSettings");
 // Guard for SOW S-1: every route in every router must be admin-only or reviewed here.
 // A route an applicant can reach that returns their application gets a leak test automatically,
 // so a new applicant route that forgets toApplicantView fails the build instead of leaking.
@@ -51,12 +52,15 @@ const APPLICANT_APPLICATION_ROUTES = {
 
 // Routes an applicant can reach that return no application data
 const APPLICANT_ROUTES_WITHOUT_APPLICATION_DATA = {
+  "GET /api/applications/email/:email/schedule": "published own schedule only; covered by applicantScheduleRoutes",
   "GET /api/applications/file-url/*": "returns a signed URL for one of the caller's own files",
   "GET /api/auth/role/:email": "returns only the caller's role",
 };
 
 // Routes with no sign-in middleware at all
 const ROUTES_WITHOUT_SIGN_IN_MIDDLEWARE = {
+  "GET /api/applications/local-file/:key": "short-lived HMAC capability issued only after file ownership verification; covered by localFiles tests",
+  "GET /api/settings/public": "public dates, active cycle, slots and form wording",
   "GET /api/applications/case-night-config": "public Case Night slots",
   "GET /api/applications/window-status": "public application dates",
   "GET /api/applications/deadline-status": "public application deadline",
@@ -77,6 +81,7 @@ const ADMIN_ONLY = new Set([
   permissions.requireCommentPermission,
   permissions.requireDeleteCommentPermission,
   permissions.requireDragDropPermission,
+  permissions.requireApplicationEditPermission,
 ]);
 
 const ROUTES_DIR = path.join(__dirname, "..", "routes");
@@ -215,6 +220,7 @@ describe("applicant routes never return board-only data", () => {
     expect(returned).toEqual(expect.objectContaining({ email: EMAIL }));
     expect(returned).not.toHaveProperty("comments");
     expect(returned).not.toHaveProperty("statusHistory");
+    expect(returned).not.toHaveProperty("status");
     expect(returned).not.toHaveProperty("__v");
     const text = JSON.stringify(returned);
     for (const secret of ["internal note", "strong reasoning", "board@ucsd.edu", "Board Member"]) {

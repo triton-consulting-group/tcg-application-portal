@@ -102,7 +102,10 @@ test("local-storage mode returns a backend URL for the owner", async () => {
   Application.find.mockReturnValue({ lean: jest.fn().mockResolvedValue([{ resume: "/uploads/123-a.pdf" }]) });
   const res = await get("/uploads/123-a.pdf", bearer);
   expect(res.status).toBe(200);
-  expect((await res.json()).url).toMatch(/\/uploads\/123-a\.pdf$/);
+  const url = new URL((await res.json()).url);
+  expect(url.pathname).toBe("/api/applications/local-file/uploads%2F123-a.pdf");
+  expect(url.searchParams.get("signature")).toMatch(/^[a-f0-9]{64}$/);
+  expect(Number(url.searchParams.get("expires"))).toBeGreaterThan(Date.now());
   expect(s3Config.getSignedUrl).not.toHaveBeenCalled();
 });
 

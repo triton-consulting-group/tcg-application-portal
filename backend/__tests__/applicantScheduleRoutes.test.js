@@ -1,3 +1,4 @@
+jest.mock("../services/portalSettings");
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({ getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken }) }));
 jest.mock("../services/interviewSchedule", () => ({ applicantSchedule: jest.fn() }));

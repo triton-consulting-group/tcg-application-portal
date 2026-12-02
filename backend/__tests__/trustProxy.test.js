@@ -186,7 +186,8 @@ describe("Express trust proxy and express-rate-limit behavior", () => {
 });
 
 describe("server.js trust proxy wiring", () => {
-  test("configures trust proxy to numeric 1 instead of boolean true", () => {
+  test("configures trust proxy to numeric 1 and listens only after database readiness", async () => {
+    let listenSpy;
     const origNodeEnv = process.env.NODE_ENV;
     const origTrustProxyHops = process.env.TRUST_PROXY_HOPS;
     const sigtermBefore = new Set(process.listeners("SIGTERM"));
@@ -200,21 +201,28 @@ describe("server.js trust proxy wiring", () => {
     try {
       jest.isolateModules(() => {
         const isolatedExpress = require("express");
-        const listenSpy = jest.spyOn(isolatedExpress.application, "listen").mockImplementation(() => ({}));
+        listenSpy = jest.spyOn(isolatedExpress.application, "listen").mockImplementation(() => ({}));
 
         jest.doMock("dotenv", () => ({ config: jest.fn() }));
-        jest.doMock("../config/db", () => jest.fn());
+        jest.doMock("../config/db", () => jest.fn().mockResolvedValue());
         jest.doMock("../config/s3Config", () => ({ isS3Configured: () => false }));
         jest.doMock("../routes/auth", () => isolatedExpress.Router());
         jest.doMock("../routes/applications", () => isolatedExpress.Router());
         jest.doMock("../routes/admin", () => isolatedExpress.Router());
         jest.doMock("../routes/caseGroups", () => isolatedExpress.Router());
+        for (const file of ["portalSettings", "backups", "roundRooms", "roundExports", "grades"]) {
+          jest.doMock(`../routes/${file}`, () => isolatedExpress.Router());
+        }
+        jest.doMock("../services/dbBackups", () => ({ startBackupSchedulerOnConnect: jest.fn() }));
+        jest.doMock("../services/applicantCleanup", () => ({ startFileCleanupOnConnect: jest.fn() }));
 
         const app = require("../server");
         expect(app.get("trust proxy")).toBe(1);
         expect(app.get("trust proxy")).not.toBe(true);
-        expect(listenSpy).toHaveBeenCalledTimes(1);
+        expect(listenSpy).not.toHaveBeenCalled();
       });
+      await Promise.resolve();
+      expect(listenSpy).toHaveBeenCalledTimes(1);
     } finally {
       if (origNodeEnv === undefined) {
         delete process.env.NODE_ENV;

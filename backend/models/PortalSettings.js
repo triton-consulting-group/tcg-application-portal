@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 
-// Portal-wide presentation/configuration; intentionally independent of cycle IDs.
+// Portal configuration and the active cycle; historical records retain their cycle IDs.
 module.exports = mongoose.model("PortalSettings", new mongoose.Schema({
   _id: { type: String, default: "portal" },
   revision: { type: Number, required: true },

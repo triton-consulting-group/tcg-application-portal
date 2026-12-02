@@ -98,16 +98,27 @@ const purgeableUserEmails = async (Application, emails, ids) => {
 // Read-only: finds what a purge would touch.
 const planPurge = async ({ models, before }) => {
   const { Application, CaseGroupAssignment, CaseGroupBackup, CaseGroupEditLog, User } = models;
-  const docs = await Application.find(
+  const liveDocs = await Application.find(
     { createdAt: { $lt: before } },
     ["_id", "email", "createdAt", ...FILE_FIELDS].join(" ")
   ).lean();
+
+  // Deleted records and pre-migration originals also contain applicant data.
+  // Include their old file versions so erasure does not leave recovery copies.
+  const recoveries = models.loadRecoveryApplications ? await models.loadRecoveryApplications(before) : [];
+  const grouped = new Map();
+  for (const doc of [...liveDocs, ...recoveries]) {
+    const key = String(doc._id);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(doc);
+  }
+  const docs = [...grouped.values()].map(versions => ({ ...versions[0], versions }));
 
   const applications = docs.map((d) => ({
     id: d._id,
     email: d.email,
     createdAt: d.createdAt,
-    files: FILE_FIELDS.map((field) => ({ field, ref: toFileRef(d[field]) }))
+    files: [...new Map(d.versions.flatMap(version => FILE_FIELDS.map(field => [field + ":" + version[field], { field, ref: toFileRef(version[field]) }]))).values()]
       .filter((f) => f.ref)
       .map((f) => ({ field: f.field, ...f.ref }))
   }));
@@ -156,7 +167,7 @@ const executePurge = async ({
 }) => {
   const { Application, CaseGroupAssignment, CaseGroupBackup, CaseGroupEditLog, User } = models;
   const result = {
-    applicationsDeleted: 0, applicationsKept: 0, filesDeleted: 0, filesFailed: 0, filesSkipped: 0,
+    applicationsDeleted: 0, recoveryCopiesDeleted: 0, applicationsKept: 0, filesDeleted: 0, filesFailed: 0, filesSkipped: 0,
     assignmentsDeleted: 0, editLogsDeleted: 0, backupsUpdated: 0, usersDeleted: 0, batchErrors: 0,
     failureReasons: {}
   };
@@ -200,6 +211,10 @@ const executePurge = async ({
           { $pull: { assignments: { applicationId: { $in: ids } } } }
         );
         result.backupsUpdated += k.modifiedCount || 0;
+        if (models.purgeRecruitmentData) {
+          const cleaned = await models.purgeRecruitmentData(ids);
+          result.recoveryCopiesDeleted += cleaned?.recoveryCopiesDeleted || 0;
+        }
         const u = await User.deleteMany({ email: { $in: emails }, role: "applicant" });
         result.usersDeleted += u.deletedCount || 0;
         const d = await Application.deleteMany({ _id: { $in: ids } });
@@ -219,6 +234,7 @@ const executePurge = async ({
 const printSummary = (r, log) => {
   log("Summary (counts only):");
   log(`  applications deleted: ${r.applicationsDeleted}`);
+  log(`  recovery copies deleted: ${r.recoveryCopiesDeleted || 0}`);
   log(`  applications kept because of a failure (rerun to retry): ${r.applicationsKept}`);
   log(`  files deleted: ${r.filesDeleted}, failed: ${r.filesFailed}, skipped: ${r.filesSkipped}`);
   const reasons = Object.entries(r.failureReasons || {}).map(([k, v]) => `${k}=${v}`).join(", ");
@@ -272,6 +288,18 @@ const main = async (argv = process.argv.slice(2)) => {
     CaseGroupBackup: require("../models/CaseGroupBackup"),
     CaseGroupEditLog: require("../models/CaseGroupEditLog"),
     User: require("../models/User")
+  };
+  models.purgeRecruitmentData = ids => require("../services/applicantCleanup").purgeRecruitmentData(ids);
+  models.loadRecoveryApplications = async before => {
+    const [archives, originals] = await Promise.all([
+      require("../models/DeletedApplication").find({ "application.createdAt": { $lt: before } }).select("application").lean(),
+      mongoose.connection.db.collection("application_cycle_backups").find({ "original.createdAt": { $lt: before } }).toArray()
+    ]);
+    const versions = [...archives.map(row => row.application), ...originals.map(row => row.original)].filter(row => row?._id);
+    // A stale recovery snapshot must never select a newer live application.
+    const newer = await models.Application.distinct("_id", { _id: { $in: versions.map(row => row._id) }, createdAt: { $gte: before } });
+    const keep = new Set(newer.map(String));
+    return versions.filter(row => !keep.has(String(row._id)));
   };
   if (!process.env.MONGO_URI) { console.error("Error: MONGO_URI is not set"); return 1; }
 

@@ -1,12 +1,12 @@
 # Applicant Data Retention Policy (template)
 
-Status: draft for the board and faculty advisor. Nothing in the portal deletes applicant data automatically. Data is removed only when an owner runs the purge script described below.
+Status: draft for the board and faculty advisor. Retention purges are owner-run. A super admin can also explicitly delete an unevaluated application; its file cleanup retries automatically after that confirmed action.
 
 ## Retention period
 
 **[RETENTION PERIOD — to be decided by the board and faculty advisor]**
 
-Once multi-cycle support (F-1) lands and applications carry a `cycle` field, the cutoff can switch from a date to a cycle (for example "everything before cycle X").
+Applications now carry a cycle. The purge still requires a reviewed date cutoff; do not infer a retention period from the active cycle or the archive bucket's expiry.
 
 ## What applicant data the portal holds, and where
 
@@ -17,6 +17,9 @@ Once multi-cycle support (F-1) lands and applications carry a `cycle` field, the
 | MongoDB `casegroupeditlogs` | Applicant name and the group moves made by admins |
 | MongoDB `casegroupbackups` | Full snapshots of case group assignments taken before each rebuild (embeds applicant name and email) |
 | MongoDB `users` | Login records (email, name, role) created when someone signs in |
+| MongoDB `groups`, `evaluations` | Applicant memberships, names/emails and grader results/notes |
+| MongoDB `deletedapplications`, `application_cycle_backups` | Recovery copies of deleted or migrated applicant records |
+| MongoDB `applicantfilecleanups` | Pending file deletion references, removed after cleanup succeeds |
 | S3 live bucket | Uploaded resumes, transcripts and profile images |
 | S3 archive bucket (S-6) | Archived copies, expiring after 12 months |
 | Database backups (P-3) | Copies of everything in MongoDB, until each backup expires |
@@ -39,6 +42,8 @@ Only the two club owners, and only after the board has signed off on the cutoff.
 7. Record the date, cutoff and the summary counts in the board log.
 
 What the script removes: the uploaded files in S3 (or the local `uploads/` folder), case group assignments and edit log entries for those applicants, those applicants' entries inside case group backups (the backup records themselves stay), applicant login records, and finally the applications. Its output contains counts only, never names, emails or file names. The `--skip-files` option leaves files in place and is meant for cases where the bucket is cleaned another way.
+
+It also removes normalized group memberships, evaluations and embedded group backup members, recovery copies, pre-migration originals and pending file-cleanup jobs. Recovery-only applicants count in the dry-run confirmation, even when their live application is already gone. Old and current file versions are included. A newer live application is not selected by a stale recovery snapshot. Minimal append-only audit entries remain. Pause recruitment writes while the owner-run purge executes.
 
 ## What the script does not cover
 

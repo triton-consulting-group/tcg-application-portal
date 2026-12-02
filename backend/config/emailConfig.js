@@ -85,12 +85,12 @@ const emailService = {
       };
       
       const result = await transporter.sendMail(mailOptions);
-      console.log('✅ Confirmation email sent successfully to:', applicationData.email);
+      console.log('✅ Confirmation email sent successfully');
       return { success: true, messageId: result.messageId };
       
     } catch (error) {
-      console.error('❌ Error sending confirmation email:', error);
-      return { success: false, error: error.message };
+      console.error('❌ Confirmation email failed:', error.code || error.name);
+      return { success: false, error: 'Email delivery failed' };
     }
   },
   

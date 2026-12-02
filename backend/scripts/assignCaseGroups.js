@@ -25,7 +25,7 @@ const { ELIGIBLE_STATUS, buildCaseGroupPlan, toAssignmentDocs } = require("../se
 const { replaceAssignments, getExistingStatus } = require("../services/caseGroupStore");
 
 const { getActiveCycle } = require("../config/cycleConfig");
-const cycle = getActiveCycle();
+let cycle;
 
 const apply = process.argv.includes("--apply");
 const groupByYear = process.argv.includes("--by-year");
@@ -57,7 +57,9 @@ const assignCaseGroups = async () => {
 
   try {
     await mongoose.connect(process.env.MONGO_URI);
-    const CASE_NIGHT_CONFIG = (await readSettings()).values.caseNight;
+    const settings = (await readSettings()).values;
+    cycle = getActiveCycle({ portalSettings: settings });
+    const CASE_NIGHT_CONFIG = settings.caseNight;
     console.log(`✅ Connected to MongoDB (${envFile})`);
     console.log(apply ? "⚠️  APPLY mode: assignments will be replaced\n" : "🔍 DRY RUN: nothing will be written (add --apply)\n");
 

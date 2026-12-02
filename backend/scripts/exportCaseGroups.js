@@ -1,6 +1,6 @@
 const mongoose = require("mongoose");
 const { listAssignments } = require("../services/caseGroupStore");
-const { getActiveCycle } = require("../config/cycleConfig");
+const { readActiveCycle } = require("../config/cycleConfig");
 const Application = require("../models/Application");
 const fs = require("fs");
 const path = require("path");
@@ -13,10 +13,11 @@ const exportCaseGroups = async () => {
   try {
     // Connect to MongoDB
     await mongoose.connect(process.env.MONGO_URI);
+    const cycle = await readActiveCycle();
     console.log("Connected to MongoDB");
 
     // Get all case group assignments
-    const assignments = await listAssignments(getActiveCycle());
+    const assignments = await listAssignments(cycle);
 
     console.log(`\n📊 Found ${assignments.length} case group assignments`);
 
@@ -77,7 +78,7 @@ const exportCaseGroups = async () => {
     // Generate summary
     console.log(`\n📈 Export Summary:`);
     
-    console.log(`Cycle: ${getActiveCycle()}`);
+    console.log(`Cycle: ${cycle}`);
 
     // Show file size
     const stats = fs.statSync(filepath);

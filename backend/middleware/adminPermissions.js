@@ -68,6 +68,7 @@ const requireStatusChangePermission = checkAdminPermission('canChangeStatus');
 const requireCommentPermission = checkAdminPermission('canAddComments');
 const requireDeleteCommentPermission = checkAdminPermission('canDeleteComments');
 const requireDragDropPermission =checkAdminPermission('canDragDrop');
+const requireApplicationEditPermission = checkAdminPermission('canEditApplications');
 
 // Use after requireAdminAuth: only super admins get through, others get `message`
 const superAdminOnly = (message) => (req, res, next) => {
@@ -87,6 +88,7 @@ module.exports = {
   requireCommentPermission,
   requireDeleteCommentPermission,
   requireDragDropPermission,
+  requireApplicationEditPermission,
   requireSuperAdmin,
   superAdminOnly
 };

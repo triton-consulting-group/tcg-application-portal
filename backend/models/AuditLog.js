@@ -3,7 +3,7 @@ const mongoose = require("mongoose");
 const actions = [
   "evaluation.saved", "application.status", "comment.added", "comment.removed",
   "admin.created", "admin.updated", "admin.deactivated", "applications.exported",
-  "groups.exported", "file.link"
+  "groups.exported", "file.link", "application.deleted", "backup.restored", "backup.restore-undone"
 ];
 
 const AuditLogSchema = new mongoose.Schema({

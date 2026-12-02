@@ -1,3 +1,4 @@
+jest.mock("../services/portalSettings");
 const express = require("express");
 const mongoose = require("mongoose");
 const Admin = require("../models/Admin");

@@ -1,10 +1,10 @@
 # Database Backups
 
-The backend backs up the whole app database every night, encrypts each backup, and stores it in a separate `tcg_backups` database on the same cluster. Super admins manage everything from **Associate page → Backups** (`/admin/backups`): the schedule, manual backups, browsing a decrypted backup, and restoring any record (or just part of one) with undo.
+The primary nightly disaster-recovery backup is the encrypted offsite workflow in `.github/workflows/portal-backups.yml` and `ops/backup/backup-production.sh`. Configure and rehearse that workflow before release. The portal also supports encrypted snapshots in a separate `tcg_backups` database on the same cluster. Super admins can make manual snapshots, browse them locally in the browser and restore eligible records with undo at **Associate page → Backups** (`/admin/backups`).
 
 | | |
 |---|---|
-| **Schedule** | Nightly at a time set in the portal (default 02:00 Pacific). Can be stopped and started. |
+| **Schedule** | Portal snapshot scheduling is off by default. It can be explicitly enabled at a chosen time (default 02:00 Pacific). The offsite nightly workflow is separate. |
 | **Manual** | "Back up now", or a one-off at a chosen time (up to 30 days ahead) |
 | **What's copied** | Every collection in the app database, with its indexes |
 | **Encryption** | [age](https://age-encryption.org) public key. The server never has the private key and can't read backups. |
@@ -30,7 +30,7 @@ server: checks the record matches the backup's fingerprint list, then writes it
 
 - **Scheduler.** Runs inside the backend; there is no separate cron service. If the server was down at the scheduled time, it catches up when it next starts that day. With several server instances, each job still runs once.
 - **Fingerprints.** Each backup stores a sha256 hash of every record of every collection, unencrypted, in `tcg_backups.db_backup_manifests` (one small document per record, deleted with the backup). The browser sends back the exact record text, and the server accepts it only if the hash matches. This proves the record came from that backup, even though the server can't decrypt it.
-- **Linked records together.** Restoring several records at once (for example a deleted case group assignment and the deleted applicant it points to) happens in one database transaction: all of them are restored, or none are. Undo works the same way.
+- **Atomic restores.** Every eligible restore and undo, including a single record, requires a replica-set transaction and writes an append-only audit event in that same transaction. A failed audit write rolls back the mutation.
 - **No silent overwrites.** A restore only goes through if the live record is still exactly what the admin previewed. Otherwise you get "changed since you previewed it".
 - **Checked against today's rules.** Before writing, each restored record is checked against the app's current model for its collection, if it has one: required fields and other validation rules. A restore that would leave a record the current app rejects (for example an application from before cycles existed, which has no `cycle`) needs explicit confirmation, because the app may reject it or refuse to start. Problems the live record already had don't count.
 - **Undo.** Every restore saves the version it replaced, **encrypted with the public key**. Undo decrypts it in the browser and the server checks its hash. Undo is refused if the record changed again after the restore.
@@ -45,7 +45,7 @@ Code:
 
 They **do** cover:
 - a bad script, an accidental delete or bulk edit, or corrupted data
-- rolling back any record of any kind (applications, admins, users, case groups, logs, and any collection added later) to any backup in the last 30 days: whole, field by field, or list item by list item
+- recovering eligible application records from the last 30 days, whole or field by field, after checking the preview
 
 They **don't** cover the Atlas cluster being deleted or the Atlas account being compromised. The backups live on the same cluster. To guard against that, store backups in a second free cluster (see [Moving backups to another cluster](#moving-backups-to-another-cluster)).
 
@@ -61,7 +61,7 @@ Every collection in the app database, including any added later. Today that's:
 
 This is applicant personal data, which is why it's encrypted before it's stored. Anyone who can read the database, including the app itself, still can't read a backup without the private key.
 
-**Restorable from the portal:** everything. Every collection, including admins and logs, and any collection or field added in the future. Only super admins can restore, and every restore is logged with a reason. Restoring an admin record can give back access that was removed since the backup, so check the comparison before confirming.
+**Protected records:** the portal cannot restore or undo raw changes to audit logs, admins, users, settings, rounds, groups, rooms, evaluations, legacy group records, recovery archives or file-cleanup jobs. Use the dedicated management workflow, or the offline disaster-recovery procedure. Application restores cannot change the owner or cycle, or bypass evaluations and finalized rounds. These checks also apply to undo and cannot be overridden by schema-mismatch confirmation.
 
 ## One-time setup
 
@@ -101,7 +101,7 @@ The scheduler runs inside the backend, so Railway's **Serverless / App Sleeping*
 ### 5. Check it works
 
 Open **Backups → Schedule** as a super admin:
-- It should say nightly backups are on.
+- Portal snapshot scheduling starts off. Keep it off when the offsite workflow is the nightly backup; enable an additional snapshot schedule only deliberately.
 - Click **Back up now**. The job should show `succeeded` within seconds.
 - Then try opening that backup on the Browse & restore tab with the private key.
 
@@ -123,7 +123,7 @@ Open **Backups → Schedule** as a super admin:
 
 1. On Browse & restore, find the record and click it. Changed fields are highlighted. Fields inside nested documents (for example single permissions inside `permissions`) get their own indented rows.
 2. Choose what to bring back:
-   - **Restore selected:** tick individual fields, including nested ones like `permissions.canGrade`. Ticking a nested document covers everything inside it. For any list whose entries have their own id (comments, status history, and lists added later), tick individual entries that are **missing** (put back where they were) or **changed** (reverted). Everything else stays as it is now.
+   - **Restore selected:** tick eligible fields or items from lists such as comments. Protected collection, application ownership, evaluation and finalization checks still apply. Everything else stays as it is now.
    - **Restore whole record:** replace the live record with the backup version.
    - **Re-create record:** shown when the record was deleted.
 3. **Linked records:** if the record points to other records that are missing from the live database, they're listed under "Linked records", following the chain (an evaluation → its group → the group's room). Missing records that point to this one are listed too. Records it points to start ticked. Everything ticked is restored together, or nothing is.
@@ -134,7 +134,7 @@ Open **Backups → Schedule** as a super admin:
 - **The record changed since you opened it:** reload and look again.
 - **Re-creating a deleted application** when a new application now uses the same unique value (such as the same email): resolve the duplicate first.
 - **Restoring a kind of record the app no longer stores** (a retired collection): you're asked to confirm first, because it re-creates that collection.
-- **Several records at once on a database without transactions:** Atlas supports them; a standalone local MongoDB doesn't, so restore those records one at a time there.
+- **A database without transactions:** portal restore and undo require a replica set, even for one record, so the audit entry commits atomically. Atlas supports this; a standalone local MongoDB does not.
 - **A whole-record restore that would remove fields added since the backup** (for example after a schema change): the confirmation lists those fields. Usually restore just the fields you need instead.
 - **A restore that breaks the app's current data rules** (for example a required field missing): the page lists each problem and asks before restoring anyway. Restoring only the fields you need usually avoids it.
 
@@ -182,8 +182,8 @@ To take a backup from the command line (for example before a risky script), run 
   - `activity`, `activity/:id/previous`, `activity/:id/undo`
 - **Backup format (`ejson-gzip+age`):** `{ version: 1, meta: { createdAt, sourceDb, counts, indexes }, collections: { name: [canonical Extended JSON string per record] } }`, gzipped, then age-encrypted.
 - **Record ids:** records are identified by a key: the hex string for ObjectIds, or the canonical Extended JSON of any other `_id` (for example `"global"` with quotes, or `{"$numberInt":"7"}`).
-- **New collections and fields need no backup changes.** Every collection is backed up, fingerprinted and restorable. Any field can be restored, at any depth inside nested documents (but not inside lists, where positions shift). Any list whose entries have an `_id` can be restored entry by entry. Linked records are found by following ObjectId values in both directions. A friendlier name for a new collection can be added to `COLLECTION_LABELS` in `frontend/src/utils/backupRecords.js`.
-- **Restores write directly to MongoDB**, not through Mongoose models, so model hooks and automatic timestamps don't run. Records are checked against the current model's validation rules first (see "Checked against today's rules"), but anything that must happen on every change (for example an audit trail entry) needs to account for restores too.
+- **New collections and fields need no backup changes.** Every collection is backed up and fingerprinted. Restore eligibility is enforced in `services/dbBackups/restorePolicy.js`. Any new authority, audit or lock-bearing collection must be added to that policy. A friendlier label can be added to `COLLECTION_LABELS` in `frontend/src/utils/backupRecords.js`.
+- **Restores write directly to MongoDB**, so the restore policy explicitly protects model invariants and writes an audit entry within the MongoDB transaction. Mongoose validation also checks the resulting record. The encrypted undo/activity data is stored in the snapshot database; the immutable mutation audit stays in the app database.
 - **Starting:** `server.js` calls `startBackupSchedulerOnConnect()`, which starts the scheduler once the default Mongoose connection is open. It doesn't depend on how or where `connectDB()` is called.
 - **Tests:**
   - Run them with `npm test` in `backend/` and `frontend/`.

@@ -96,6 +96,20 @@ describe("toFileRef", () => {
 });
 
 describe("planPurge (dry run)", () => {
+  test("includes recovery-only applicants and every historical file version", async () => {
+    const old = makeApps(1)[0];
+    const models = makeModels([]);
+    models.loadRecoveryApplications = jest.fn(async () => [old, { ...old, resume: "resumes/older.pdf" }]);
+    models.purgeRecruitmentData = jest.fn(async () => ({ recoveryCopiesDeleted: 2 }));
+    const plan = await planPurge({ models, before: BEFORE });
+    expect(plan.counts.applications).toBe(1);
+    expect(plan.applications[0].files.filter(file => file.field === "resume")).toHaveLength(2);
+    const result = await executePurge({ models, plan, deleteFile: async () => true });
+    expect(models.purgeRecruitmentData).toHaveBeenCalledWith([old._id]);
+    expect(result.recoveryCopiesDeleted).toBe(2);
+    expect(result.applicationsDeleted).toBe(0);
+    expect(result.failed).toBe(false);
+  });
   test("counts everything and deletes nothing", async () => {
     const models = makeModels(makeApps(3));
     const plan = await planPurge({ models, before: BEFORE });

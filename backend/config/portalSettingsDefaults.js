@@ -2,6 +2,7 @@ const window = require("./deadlineConfig");
 const caseNight = require("./caseNightConfig");
 
 module.exports = {
+  activeCycle: process.env.ACTIVE_RECRUITMENT_CYCLE || "2026-fall",
   cycleName: "TCG FALL 2026 RECRUITMENT",
   window,
   caseNight,

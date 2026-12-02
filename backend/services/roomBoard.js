@@ -13,9 +13,9 @@ const groupList = (round, session) => Group.find(scope(round)).select("groupId c
   .sort({ timeSlot: 1, candidateType: 1, groupNumber: 1, _id: 1 }).session(session).lean();
 const roomList = (round, session) => Room.find(scope(round)).sort({ timeSlot: 1, location: 1, _id: 1 }).session(session).lean();
 
-function slotsFor(round, groups) {
+function slotsFor(round, groups, caseNightConfig = config) {
   if (round.timeSlots?.length) return Object.fromEntries(round.timeSlots.map(slot => [slot.id, slot.label]));
-  if (round.kind === "case-night") return config.slots;
+  if (round.kind === "case-night") return caseNightConfig.slots;
   return Object.fromEntries(groups.map(group => [group.timeSlot, group.timeSlotDisplay]));
 }
 
@@ -40,12 +40,12 @@ async function log(round, session, by, action, from, to) {
   await CaseGroupEditLog.create([{ ...scope(round), action, by, from, to }], { session });
 }
 
-async function board(round, user) {
+async function board(round, user, caseNightConfig) {
   const [rooms, groups, admins] = await Promise.all([
     roomList(round, null), groupList(round, null),
     user.role === "super_admin" ? Admin.find({ isActive: true }).select("name email -_id").sort({ name: 1 }).lean() : []
   ]);
-  return { round, slots: slotsFor(round, groups), rooms, groups, admins,
+  return { round, slots: slotsFor(round, groups, caseNightConfig), rooms, groups, admins,
     canEdit: user.role === "super_admin" && round.status !== "finalized" };
 }
 
@@ -67,9 +67,9 @@ function checkWarnings(warnings, confirmed) {
   }
 }
 
-async function saveRoom(round, session, by, input, id) {
+async function saveRoom(round, session, by, input, id, caseNightConfig) {
   const room = id ? await roomById(round, id, session) : new Room(scope(round));
-  const fields = roomFields(input, slotsFor(round, await groupList(round, session)), id ? room : {});
+  const fields = roomFields(input, slotsFor(round, await groupList(round, session), caseNightConfig), id ? room : {});
   if (id && room.timeSlot !== fields.timeSlot) await checkEmpty(round, session, room);
   const assigned = id ? await Group.countDocuments({ ...scope(round), roomId: id }).session(session) : 0;
   if (assigned > fields.capacity && fields.capacity !== room.capacity) {

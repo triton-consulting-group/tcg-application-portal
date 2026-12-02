@@ -30,6 +30,7 @@ integration("dashboard summaries on real MongoDB", () => {
     await Admin.create([{ email: "admin@local.test", name: "Reviewer", role: "admin" }, { email: "inactive@local.test", name: "Inactive", role: "admin", isActive: false }]);
     // Deliberately include realistic long fields and an unknown future field.
     const documents = Array.from({ length: 200 }, (_, i) => ({
+      cycle: "2026-fall",
       email: `applicant${i}@local.test`, fullName: `Applicant ${i}`, phoneNumber: "+18585550123",
       studentYear: "2nd", major: "Economics", appliedBefore: "No", candidateType: i % 2 ? "Tech" : "Non-Tech",
       status: "Under Review", reason: "Consulting experience and teamwork. ".repeat(25),
@@ -57,9 +58,34 @@ integration("dashboard summaries on real MongoDB", () => {
     const response = await call("/summaries");
     expect(response.status).toBe(200); expect(response.headers["cache-control"]).toContain("no-store");
     expect(response.body).toHaveLength(200); expect(response.body[0].fullName).toBe("Applicant 199");
-    expect(Object.keys(response.body[0]).sort()).toEqual(["_id", "email", "fullName", "studentYear", "major", "appliedBefore", "candidateType", "status", "resume", "transcript", "image", "createdAt", "updatedAt", "reasonPreview", "reasonTruncated", "commentCount"].sort());
+    expect(Object.keys(response.body[0]).sort()).toEqual(["_id", "cycle", "email", "fullName", "phoneNumber", "studentYear", "major", "appliedBefore", "candidateType", "status", "resume", "transcript", "image", "createdAt", "updatedAt", "reasonPreview", "reasonTruncated", "commentCount"].sort());
     expect(response.body[0].reasonPreview).toHaveLength(30); expect(response.body[0].reasonTruncated).toBe(true);
     expect(response.body[0].commentCount).toBe(6);
+  });
+  test("removing viewing permission blocks lists, details, exports and other people's files", async () => {
+    await Admin.create({ email: "restricted@local.test", name: "Restricted", permissions: { canViewApplications: false, canGrade: false } });
+    for (const route of ["/summaries", "/all", "/", `/${firstId}`, "/export-by-status?statuses=Under%20Review", "/file-url/resumes%2Ftest.pdf"]) {
+      expect((await call(route, "restricted@local.test")).status).toBe(403);
+    }
+  });
+  test("a grader without general viewing permission sees only assigned applicants", async () => {
+    const Room = require("../models/Room"), Group = require("../models/Group"), Round = require("../models/RecruitmentRound");
+    const email = "grader@local.test", cycle = "2026-fall";
+    await Admin.create({ email, name: "Grader", permissions: { canViewApplications: false, canGrade: true } });
+    const round = await Round.create({ cycle, kind: "case-night", name: "Case Night" });
+    const room = await Room.create({ cycle, roundId: round._id, timeSlot: "A", name: "Synthetic Room", location: "Synthetic Room", capacity: 5, casers: [email] });
+    const app = await Application.findById(firstId).lean();
+    const group = await Group.create({ cycle, roundId: round._id, roomId: room._id, candidateType: app.candidateType,
+      groupId: "Test-A-1", groupNumber: 1, timeSlot: "A", timeSlotDisplay: "6 PM",
+      members: [{ applicationId: app._id, applicantName: app.fullName, applicantEmail: app.email, assignedBy: "board@local.test" }] });
+    try {
+      const { status, body } = await call("/summaries", email);
+      expect(status).toBe(200); expect(body.map(item => item._id)).toEqual([firstId]);
+      expect((await call(`/${firstId}`, email)).status).toBe(200);
+      const other = await Application.findOne({ _id: { $ne: app._id } }).lean();
+      expect((await call(`/${other._id}`, email)).status).toBe(404);
+      expect((await call("/export-by-status?statuses=Under%20Review", email)).status).toBe(403);
+    } finally { await Group.deleteOne({ _id: group._id }); await Room.deleteOne({ _id: room._id }); await Round.deleteOne({ _id: round._id }); }
   });
   test("the full application remains available only through the protected detail request", async () => {
     expect((await call(`/${firstId}`, null)).status).toBe(401);
@@ -76,9 +102,9 @@ integration("dashboard summaries on real MongoDB", () => {
   });
   test("null legacy fields and emoji previews produce valid summaries", async () => {
     const ids = await Application.collection.insertMany([
-      { email: "legacy@local.test", fullName: "Legacy", reason: null, comments: null },
-      { email: "unicode@local.test", fullName: "Unicode", reason: "😀".repeat(31) },
-      { email: "short@local.test", fullName: "Short", reason: "Brief" }
+      { cycle: "2026-fall", email: "legacy@local.test", fullName: "Legacy", reason: null, comments: null },
+      { cycle: "2026-fall", email: "unicode@local.test", fullName: "Unicode", reason: "😀".repeat(31) },
+      { cycle: "2026-fall", email: "short@local.test", fullName: "Short", reason: "Brief" }
     ]);
     try {
       const { body } = await call("/summaries");

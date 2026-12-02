@@ -70,7 +70,7 @@ test.each([
   v => { v.caseNight.maxGroupsPerSlot.A = 0; },
   v => { v.caseNight.groupSize = 8; },
   v => { v.wording.reason = ""; },
-  v => { v.activeCycle = "other"; }
+  v => { v.activeCycle = "INVALID CYCLE"; }
 ])("rejects invalid settings %#", mutate => {
   const value = fresh(); mutate(value); expect(() => validate(value)).toThrow();
 });
@@ -78,5 +78,5 @@ test("valid settings normalize instants and trim text without changing cycle IDs
   const value = fresh(); value.cycleName = " Winter 2027 ";
   const result = validate(value); expect(result.cycleName).toBe("Winter 2027");
   expect(result.window.applicationStart).toBe("2026-10-09T06:59:00.000Z");
-  expect(result).not.toHaveProperty("activeCycle");
+  expect(result.activeCycle).toBe("2026-fall");
 });

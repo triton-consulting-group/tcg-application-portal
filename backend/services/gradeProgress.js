@@ -1,35 +1,17 @@
-// Grading rules for the progress board. Pure functions, no database access.
+// The progress board summarizes the same evaluations used by finalization.
+const ROUNDS = ["case-night", "final-interview"];
+const DECISIONS = ["Pass", "Fail"];
+const REQUIRED_GRADES = 1; // Matches roundFinalization: every applicant needs an evaluation.
+const roundForStatus = status => ({ "Case Night - Yes": "case-night", "Final Interview - Yes": "final-interview" })[status] || null;
 
-// Only applicants invited to a round are graded in it; every other status is off the board
-const ROUND_BY_STATUS = {
-  "Case Night - Yes": "case_study",
-  "Final Interview - Yes": "final_interview"
-};
-const ROUNDS = ["case_study", "final_interview"];
-const GRADED_STATUSES = Object.keys(ROUND_BY_STATUS);
-const DECISIONS = ["Yes", "No", "Maybe"];
-const REQUIRED_GRADES = 2; // an applicant needs this many grades per round to count as graded
-
-const roundForStatus = (status) => ROUND_BY_STATUS[status] || null;
-
-// Summarizes one applicant's grades for one round, as seen by one reviewer.
-// Blind grading: until the viewer has graded this applicant, they only learn how many grades exist,
-// never the breakdown or whether it's split. Super admins (canSeeAll) always see everything.
-const summarizeGrades = (grades, { viewerEmail, canSeeAll = false, required = REQUIRED_GRADES } = {}) => {
-  const viewer = (viewerEmail || "").toLowerCase();
-  const mine = grades.find((g) => g.adminEmail === viewer);
-  const summary = {
-    gradeCount: grades.length,
-    ungraded: grades.length < required,
-    myDecision: mine ? mine.decision : null
-  };
+function summarizeGrades(evaluations, { viewerEmail, canSeeAll = false } = {}) {
+  const votes = evaluations.filter(e => DECISIONS.includes(e.result));
+  const mine = votes.find(e => e.evaluator.toLowerCase() === (viewerEmail || "").toLowerCase());
+  const summary = { gradeCount: votes.length, ungraded: !votes.length, myDecision: mine?.result || null };
   if (!canSeeAll && !mine) return summary;
+  const counts = { Pass: 0, Fail: 0 };
+  votes.forEach(e => counts[e.result]++);
+  return { ...summary, counts, split: counts.Pass > 0 && counts.Fail > 0 };
+}
 
-  const counts = { Yes: 0, No: 0, Maybe: 0 };
-  grades.forEach((g) => { counts[g.decision] += 1; });
-  // Any disagreement is a split, Maybe included (Yes+Maybe, No+Maybe, Yes+No)
-  const split = DECISIONS.filter((d) => counts[d] > 0).length > 1;
-  return { ...summary, counts, split };
-};
-
-module.exports = { ROUNDS, GRADED_STATUSES, DECISIONS, REQUIRED_GRADES, roundForStatus, summarizeGrades };
+module.exports = { ROUNDS, DECISIONS, REQUIRED_GRADES, roundForStatus, summarizeGrades };
