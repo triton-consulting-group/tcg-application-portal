@@ -262,9 +262,9 @@ const PhasesView = ({ cycle, applications, setSelectedApplication, updateStatus,
             e.target.style.borderColor = "#dee2e6";
           }}
         >
-          <option value="all">All Applications</option>
-          <option value="tech">Tech Only</option>
-          <option value="non-tech">Non-Tech Only</option>
+          <option value="all">All tracks</option>
+          <option value="tech">Tech only</option>
+          <option value="non-tech">Non-tech only</option>
         </select>
       </div>
 

@@ -19,6 +19,7 @@ const TableView = ({
   adminInfo,
   techFilter,
   setTechFilter,
+  filtersActive = false,
 }) => (
   <div className="all-applications">
     <div className="search-bar dash-filters">
@@ -156,7 +157,7 @@ const TableView = ({
           </tr>
         ))}
         {applications.length === 0 && (
-          <tr className="dash-empty-row"><td colSpan={12}>No applications match these filters.</td></tr>
+          <tr className="dash-empty-row"><td colSpan={12}>{filtersActive ? "No applications match these filters." : "No applications in this cycle yet."}</td></tr>
         )}
       </tbody>
     </table>

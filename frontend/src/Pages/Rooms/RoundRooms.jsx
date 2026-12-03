@@ -14,7 +14,7 @@ function RoomForm({ room, slots, onSave, busy, onCancel }) {
   }}>
     <h3 className="room-panel-title">{room ? "Edit room" : "New room"}</h3>
     <div className="room-form-grid">
-      <label className="room-field room-field--wide">Location<input autoFocus required maxLength={200} placeholder="e.g. Geisel 2nd floor, Room 201" value={location} onChange={e => setLocation(e.target.value)} /></label>
+      <label className="room-field">Location<input autoFocus required maxLength={200} placeholder="e.g. Geisel 2nd floor, Room 201" value={location} onChange={e => setLocation(e.target.value)} /></label>
       <label className="room-field">Time slot<select required value={timeSlot} onChange={e => setSlot(e.target.value)}>{Object.entries(slots).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label className="room-field">Group capacity<input required type="number" min="1" step="1" value={capacity} onChange={e => setCapacity(e.target.value)} /></label>
       <label className="room-field room-field--full">Room notes<textarea rows={3} placeholder="Optional: directions, equipment, access codes" value={notes} maxLength={2000} onChange={e => setNotes(e.target.value)} /></label>
@@ -129,9 +129,9 @@ export default function RoundRooms({ data, reload }) {
               <p className="room-casers"><span className="room-label">Casers</span>{room.casers.length ? room.casers.join(", ") : <span className="room-muted">None assigned</span>}</p>
               {placed.length > 0 ? <ul className="room-group-list">{placed.map(groupItem)}</ul> : <p className="room-muted room-drop-hint">{canEdit ? "Drag groups here" : "No groups yet"}</p>}
               {canEdit && <div className="room-card-actions">
-                <button className="room-btn room-btn--small" disabled={busy} onClick={() => setForm(form === room._id ? null : room._id)}>Edit</button>
-                <button className="room-btn room-btn--small" disabled={busy} onClick={() => setForm(form === "casers-" + room._id ? null : "casers-" + room._id)}>Assign casers</button>
-                <button className="room-btn room-btn--small room-btn--danger" disabled={busy} onClick={() => { if (window.confirm("Delete " + room.location + " from this slot?")) request("delete", path); }}>Delete</button></div>}
+                <button className="room-btn room-btn--small" disabled={busy} onClick={() => setForm(form === room._id ? null : room._id)} aria-label={"Edit " + (room.location || room.name)}>Edit</button>
+                <button className="room-btn room-btn--small" disabled={busy} onClick={() => setForm(form === "casers-" + room._id ? null : "casers-" + room._id)} aria-label={"Assign casers to " + (room.location || room.name)}>Assign casers</button>
+                <button className="room-btn room-btn--small room-btn--danger" disabled={busy} onClick={() => { if (window.confirm("Delete " + room.location + " from this slot?")) request("delete", path); }} aria-label={"Delete " + (room.location || room.name)}>Delete</button></div>}
               {form === room._id && <RoomForm room={room} slots={slots} busy={busy} onCancel={() => setForm(null)} onSave={body => request("patch", path, body)} />}
               {form === "casers-" + room._id && <CaserPicker room={room} rooms={rooms} admins={admins} busy={busy} onSave={casers => request("put", path + "/casers", { casers })} />}
             </article>;
