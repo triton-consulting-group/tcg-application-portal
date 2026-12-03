@@ -36,11 +36,11 @@ export default function RoundExports({ round }) {
         : await getErrorMessage(err, "Unable to export. Please try again."));
     } finally { setBusy(null); }
   };
-  return <section aria-label="Export this round" style={{ marginTop: "2rem", padding: "1rem 1.25rem" }}>
-    <h2 style={{ marginTop: 0 }}>Export</h2>
-    <div className="room-actions" style={{ marginBottom: 0 }}>{EXPORTS.map(({ name, label }) =>
-      <button key={name} disabled={busy !== null} onClick={() => download(name)}>{busy === name ? "Exporting..." : label}</button>)}
+  return <section aria-label="Export this round" className="room-exports">
+    <div><h2>Export</h2><p className="room-muted">Download this round as CSV files.</p></div>
+    <div className="room-actions">{EXPORTS.map(({ name, label }) =>
+      <button key={name} className="room-btn room-btn--secondary" disabled={busy !== null} onClick={() => download(name)}>{busy === name ? "Exporting..." : label}</button>)}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="room-alert">{error}</p>}
   </section>;
 }
