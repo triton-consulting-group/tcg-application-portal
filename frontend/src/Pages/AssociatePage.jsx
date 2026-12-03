@@ -343,13 +343,13 @@ const AssociatePage = () => {
 
   return (
     <div className="associate-page">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "16px", marginBottom: "20px" }}>
         <h1>Triton Consulting Group - Associate Portal</h1>
         <div style={{ textAlign: "right" }}>
           <p style={{ margin: "0", fontSize: "14px" }}>
             Welcome, {adminInfo?.name || currentUser?.displayName} ({adminInfo?.role || "Admin"})
           </p>
-          <div style={{ display: "flex", gap: "8px", marginTop: "5px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "stretch", gap: "8px", marginTop: "8px" }}>
             <RoomsLauncher key={selectedCycle} cycle={selectedCycle} canCreate={adminInfo?.role === "super_admin"} />
             <button
               onClick={handleExportCaseGroups}
@@ -430,7 +430,7 @@ const AssociatePage = () => {
               </>
             )}
             {adminInfo?.role === "super_admin" && (
-              <button onClick={() => setShowFinalization(true)}>Finalize round</button>
+              <button className="portal-btn portal-btn--finalize" onClick={() => setShowFinalization(true)}>Finalize round</button>
             )}
             <button
               onClick={() => fetchApplications(selectedCycle)}
@@ -446,7 +446,7 @@ const AssociatePage = () => {
             >
               Refresh Data
             </button>
-            {adminInfo?.role === "super_admin" && <button onClick={() => window.location.href = "/admin/settings"} style={{ padding: "12px 20px", background: "#3182ce", color: "white", border: "none", borderRadius: "5px", cursor: "pointer" }}>Portal Settings</button>}
+            {adminInfo?.role === "super_admin" && <button onClick={() => window.location.href = "/admin/settings"} className="portal-btn" style={{ backgroundColor: "#3182ce" }}>Portal Settings</button>}
             {(adminInfo?.role === "super_admin" || adminInfo?.permissions?.canManageAdmins) && (
               <button
                 onClick={() => window.location.href = "/admin"}

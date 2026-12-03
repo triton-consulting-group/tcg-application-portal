@@ -82,8 +82,8 @@ function RoundSchedule({ cycle, kind }) {
 export default function ScheduleBoard({ cycle }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState("case-night");
-  return <section aria-label="Round scheduling">
-    <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close scheduling" : "Schedule recruitment rounds"}</button>
+  return <section aria-label="Round scheduling" className="schedule-board">
+    <button className="portal-btn portal-btn--outline" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close scheduling" : "Schedule recruitment rounds"}</button>
     {open && <>
       <label>Schedule for{" "}<select value={kind} onChange={event => setKind(event.target.value)}>
         <option value="case-night">Case Night</option><option value="final-interview">Final interviews</option>
