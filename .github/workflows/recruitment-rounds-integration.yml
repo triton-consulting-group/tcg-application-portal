@@ -20,7 +20,7 @@ jobs:
       MONGO_TEST_URI: mongodb://127.0.0.1:27017/rounds_ci?replicaSet=rs0&directConnection=true
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
