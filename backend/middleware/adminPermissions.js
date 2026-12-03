@@ -1,8 +1,9 @@
 const Admin = require('../models/Admin');
+const { markExpiredToken } = require('./tokenExpiry');
 const { getFirebaseAuth } = require('../config/firebaseAdmin');
 
-// Returns the verified email from the request's Firebase ID token, or null if there is none
-const getVerifiedEmail = async (req) => {
+// Returns the decoded Firebase token for a verified email.
+const getVerifiedIdentity = async (req, res) => {
   const header = req.headers['authorization'] || '';
   if (!header.startsWith('Bearer ')) {
     return null;
@@ -12,20 +13,25 @@ const getVerifiedEmail = async (req) => {
   try {
     decoded = await getFirebaseAuth().verifyIdToken(header.slice('Bearer '.length));
   } catch (verifyError) {
+    markExpiredToken(res, verifyError);
     return null;
   }
 
-  return decoded.email && decoded.email_verified ? decoded.email : null;
+  return decoded.email && decoded.email_verified ? decoded : null;
 };
+
+const getVerifiedEmail = async (req, res) => (await getVerifiedIdentity(req, res))?.email ?? null;
 
 // Middleware to verify the caller is an active admin (Firebase ID token)
 const requireAdminAuth = async (req, res, next) => {
   try {
-    const email = await getVerifiedEmail(req);
-    if (!email) {
+    const identity = await getVerifiedIdentity(req, res);
+    if (!identity) {
       return res.status(401).json({ error: "❌ Invalid or missing authentication" });
     }
 
+    const { email, uid } = identity;
+    req.verifiedUid = uid;
     req.verifiedEmail = email; // used by the per-user rate limiter
     const admin = await Admin.findOne({ email, isActive: true });
     if (!admin) {
@@ -62,14 +68,17 @@ const requireStatusChangePermission = checkAdminPermission('canChangeStatus');
 const requireCommentPermission = checkAdminPermission('canAddComments');
 const requireDeleteCommentPermission = checkAdminPermission('canDeleteComments');
 const requireDragDropPermission =checkAdminPermission('canDragDrop');
+const requireApplicationEditPermission = checkAdminPermission('canEditApplications');
 
-// Use after requireAdminAuth: only super admins get through
-const requireSuperAdmin = (req, res, next) => {
+// Use after requireAdminAuth: only super admins get through, others get `message`
+const superAdminOnly = (message) => (req, res, next) => {
   if (req.admin?.role !== "super_admin") {
-    return res.status(403).json({ error: "❌ Only super admins can change case groups." });
+    return res.status(403).json({ error: `❌ ${message}` });
   }
   next();
 };
+
+const requireSuperAdmin = superAdminOnly("Only super admins can change case groups.");
 
 module.exports = {
   checkAdminPermission,
@@ -79,5 +88,7 @@ module.exports = {
   requireCommentPermission,
   requireDeleteCommentPermission,
   requireDragDropPermission,
-  requireSuperAdmin
+  requireApplicationEditPermission,
+  requireSuperAdmin,
+  superAdminOnly
 };

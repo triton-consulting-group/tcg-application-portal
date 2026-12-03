@@ -7,7 +7,7 @@ What it checks, in one run:
 1. An applicant signs in with Google from the home page, fills in the application, attaches a resume, transcript and photo, and submits.
 2. They see the confirmation page, then open their application and see their details.
 3. An admin signs in on `/admin-login`, finds the applicant on `/associate`, changes their status to "Case Night - Yes", and the change survives a reload.
-4. The applicant sees "Application Status: Case Night - Yes".
+4. The applicant can still view their own details. The API and page keep the internal status, status history and reviewer comments private.
 
 "Google" sign-in is the Auth emulator's account picker, so no real accounts are used.
 

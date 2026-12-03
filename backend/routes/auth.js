@@ -23,7 +23,7 @@ router.get("/role/:email", verifyFirebaseOwner, async (req, res) => {
 // Create or update the signed-in user (email comes from the verified token, never the body)
 router.post("/register", async (req, res) => {
   try {
-    const email = await getVerifiedEmail(req);
+    const email = await getVerifiedEmail(req, res);
     if (!email) {
       return res.status(401).json({ message: "Invalid or missing authentication" });
     }

@@ -1,0 +1,46 @@
+name: Portal database backups
+
+on:
+  schedule:
+    - cron: '27 9 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/portal-backups.yml'
+      - 'backend/ops/backup/**'
+
+permissions:
+  contents: read
+
+jobs:
+  restore-drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify encrypted backup and restore using synthetic data
+        run: bash backend/ops/backup/restore-drill.sh
+
+  nightly:
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && vars.TCG_BACKUPS_ENABLED == 'true'
+    needs: restore-drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: tcg-backups
+    permissions:
+      contents: read
+      id-token: write
+    concurrency: tcg-nightly-backup
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.TCG_BACKUP_ROLE_ARN }}
+          aws-region: ${{ vars.TCG_BACKUP_REGION }}
+      - name: Write encrypted archive
+        env:
+          SOURCE_URI: ${{ secrets.TCG_BACKUP_MONGO_URI }}
+          SOURCE_DB: ${{ vars.TCG_BACKUP_DATABASE }}
+          TCG_BACKUP_BUCKET: ${{ vars.TCG_BACKUP_BUCKET }}
+          TCG_BACKUP_CERT_PEM: ${{ vars.TCG_BACKUP_CERT_PEM }}
+        run: bash backend/ops/backup/backup-production.sh

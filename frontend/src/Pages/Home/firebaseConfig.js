@@ -20,13 +20,15 @@ if (process.env.REACT_APP_AUTH_EMULATOR_HOST) {
   connectAuthEmulator(auth, `http://${process.env.REACT_APP_AUTH_EMULATOR_HOST}`, { disableWarnings: true });
 }
 export const provider = new GoogleAuthProvider();
+// Always show Google's account picker, so "Switch account" can't silently reuse the current account
+provider.setCustomParameters({ prompt: "select_account" });
 
 // User-facing message for a failed Google sign-in
 export const getSignInErrorMessage = (error) => {
-  if (error.code === "auth/popup-blocked") {
-    return "Your browser blocked the Google sign-in popup. Allow popups for this site, or open this link in Safari/Chrome.";
+  if (error.code === "auth/network-request-failed") {
+    return "Google sign-in could not connect. Check your connection and allow the sign-in service in your browser.";
   }
-  return "Failed to sign in: " + error.message;
+  return error.message || "Google sign-in could not finish. Please try again.";
 };
 
 export default app;

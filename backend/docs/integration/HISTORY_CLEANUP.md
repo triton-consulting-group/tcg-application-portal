@@ -1,0 +1,18 @@
+# Coordinated history cleanup
+
+The current public history contains old applicant uploads, exports and environment files. A redacted secret scan plus path inventory was run locally. The preparation identified 46 upload paths, three CSV/spreadsheet exports, three environment paths and 9,585 dependency files across historical refs. The scan's two pattern matches include a synthetic backup-test value and historical Firebase web configuration; a pattern match alone does not establish that a credential is live. Owners must verify revocation/rotation of former credentials separately.
+
+The integration removes the last tracked dependency-cache file and the obsolete frontend environment file from the current tree. That does not erase earlier commits.
+
+A restricted local bundle, removal-path list, replacement file, redacted scan and sanitized mirror are kept **outside the application repository**. Do not attach any of them to a public PR or CI artifact; the original bundle deliberately retains the data for controlled rollback. The replacement file may contain original secret values and is private. The sanitized mirror must pass a new full-history scan and path checks before publication.
+
+## Maintenance procedure
+
+1. A repository administrator and two club owners agree a push freeze. Confirm which developers retain access and how to reach owners of forks. Rotate/revoke any still-valid historical database, OAuth, JWT or other shared credentials through their service owners, update deployments and verify sign-in/connectivity. Do not copy exposed credentials out of history to use them.
+2. Fetch all **published** branch heads and tags; save their exact IDs as the expected old values. Preserve a restricted rollback bundle. Refresh the sanitized mirror from that frozen state; do not assume the earlier prepared ref map is still current after a contributor push or integration merge.
+3. Use git-filter-repo in the isolated mirror to remove historical uploads, exports, non-example environment files, committed dependencies and applicant documents, and replace identified credential/test-pattern values. Review the commit/ref map and compare the current integration tree. Run Gitleaks with full redaction across every retained ref, and verify no forbidden paths remain. Run the current tests on the rewritten integration tree if its content changed.
+4. Review an explicit publish manifest with each remote ref, expected old ID and new ID. A dry-run must match all frozen remote values. **Do not push the local mirror wholesale:** it contains local review/integration/worktree refs that were never published. Publish only the agreed remote heads/tags with an explicit lease for each old ID. An administrator must manage a temporary, tightly scoped exception if branch protection blocks the agreed rewrite, and restore normal protection immediately afterward.
+5. Require fresh clones or verified removal of old objects/branches for every contributor and build environment. Resolve open PRs against the cleaned base; close superseded ones after the integration lands. Ask GitHub support to remove sensitive cached views and retained pull-request refs, and coordinate fork cleanup. Deleting/rebasing only the visible branch is insufficient.
+6. Verify the remote heads against the reviewed map, scan a fresh network clone, rerun CI and record the maintenance outcome. Dispose of sensitive temporary files/rollback copies under the club's approved retention process once owners accept recovery.
+
+The public history rewrite is pending the administrator/push-freeze details. No force-push, public ref deletion or credential rotation has been executed by the integration work.
