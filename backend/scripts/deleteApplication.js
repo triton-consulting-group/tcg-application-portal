@@ -1,24 +1,15 @@
-const { readActiveCycle } = require("../config/cycleConfig");
 const mongoose = require('mongoose');
 const Application = require('../models/Application');
-const { deleteApplicant } = require('../services/applicantCleanup');
 require('dotenv').config();
 
-// Recorded as the actor in the recovery archive and audit log.
-const ACTOR = "script:deleteApplication";
-
-const deleteApplication = async (args = process.argv.slice(2)) => {
-  let ownsConnection = false;
+const deleteApplication = async () => {
   try {
-    // Connect to MongoDB (an already-open connection is reused, e.g. by tests)
-    if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(process.env.MONGO_URI);
-      ownsConnection = true;
-    }
+    // Connect to MongoDB
+    await mongoose.connect(process.env.MONGO_URI);
     console.log("Connected to MongoDB");
-    const cycle = await readActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
 
+    // Get command line arguments
+    const args = process.argv.slice(2);
     
     if (args.length === 0) {
       console.log("Usage: node deleteApplication.js <email>");
@@ -29,7 +20,7 @@ const deleteApplication = async (args = process.argv.slice(2)) => {
     const email = args[0];
     
     // Find application by email
-    const application = await Application.findOne({ cycle, email: email.trim().toLowerCase() });
+    const application = await Application.findOne({ email: email });
     
     if (!application) {
       console.log(`❌ No application found for email: ${email}`);
@@ -41,21 +32,19 @@ const deleteApplication = async (args = process.argv.slice(2)) => {
     console.log(`📊 Status: ${application.status}`);
     
     // Delete the application
-    await deleteApplicant(String(application._id), cycle, ACTOR);
+    await Application.findByIdAndDelete(application._id);
     
     console.log(`✅ Application deleted successfully for: ${email}`);
     
   } catch (error) {
     console.error("❌ Error deleting application:", error);
   } finally {
-    if (ownsConnection) await mongoose.disconnect();
+    await mongoose.disconnect();
     console.log("Disconnected from MongoDB");
   }
 };
 
-module.exports = { run: deleteApplication };
-
 // Run the script
-if (require.main === module) deleteApplication();
+deleteApplication();
 
 

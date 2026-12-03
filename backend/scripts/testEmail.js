@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { emailService, createTransporter } = require('../config/emailConfig');
+const { emailService } = require('../config/emailConfig');
 require('dotenv').config();
 
 const testEmail = async () => {
@@ -40,8 +40,6 @@ const testEmail = async () => {
     
   } catch (error) {
     console.error('❌ Error during email test:', error);
-  } finally {
-    createTransporter().close(); // close the pooled Gmail connection so the script can exit
   }
 };
 

@@ -1,24 +1,15 @@
-const { readActiveCycle } = require("../config/cycleConfig");
 const mongoose = require('mongoose');
 const Application = require('../models/Application');
-const { deleteApplicant } = require('../services/applicantCleanup');
 require('dotenv').config();
 
-// Recorded as the actor in the recovery archive and audit log.
-const ACTOR = "script:deleteDuplicateApplications";
-
-const deleteDuplicateApplications = async (args = process.argv.slice(2)) => {
-  let ownsConnection = false;
+const deleteDuplicateApplications = async () => {
   try {
-    // Connect to MongoDB (an already-open connection is reused, e.g. by tests)
-    if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(process.env.MONGO_URI);
-      ownsConnection = true;
-    }
+    // Connect to MongoDB
+    await mongoose.connect(process.env.MONGO_URI);
     console.log("Connected to MongoDB");
-    const cycle = await readActiveCycle();
-    console.log(`Recruitment cycle: ${cycle}`);
 
+    // Get command line arguments
+    const args = process.argv.slice(2);
     const isDryRun = args.includes('--dry-run') || args.includes('-d');
     const forceMode = args.includes('--force') || args.includes('-f');
     
@@ -27,7 +18,7 @@ const deleteDuplicateApplications = async (args = process.argv.slice(2)) => {
     console.log(`Force mode: ${forceMode ? 'ENABLED (no confirmations)' : 'DISABLED'}\n`);
 
     // Find all applications grouped by email
-    const applications = await Application.find({ cycle }).sort({ email: 1, createdAt: 1 });
+    const applications = await Application.find().sort({ email: 1, createdAt: 1 });
     
     // Group applications by email
     const emailGroups = {};
@@ -113,7 +104,7 @@ const deleteDuplicateApplications = async (args = process.argv.slice(2)) => {
       for (const appToDelete of appsToDelete) {
         console.log(`   🗑️  Deleting: ${appToDelete.fullName} (${appToDelete.createdAt.toISOString().split('T')[0]})`);
         
-        await deleteApplicant(String(appToDelete._id), cycle, ACTOR);
+        await Application.findByIdAndDelete(appToDelete._id);
         deletedCount++;
       }
       
@@ -129,7 +120,7 @@ const deleteDuplicateApplications = async (args = process.argv.slice(2)) => {
 
     // Verify the cleanup
     console.log("\n🔍 Verifying cleanup...");
-    const remainingApps = await Application.find({ cycle });
+    const remainingApps = await Application.find();
     const remainingEmails = new Set(remainingApps.map(app => app.email));
     
     console.log(`📈 Final counts:`);
@@ -145,7 +136,7 @@ const deleteDuplicateApplications = async (args = process.argv.slice(2)) => {
   } catch (error) {
     console.error("❌ Error processing duplicate applications:", error);
   } finally {
-    if (ownsConnection) await mongoose.disconnect();
+    await mongoose.disconnect();
     console.log("\nDisconnected from MongoDB");
   }
 };
@@ -177,7 +168,5 @@ if (args.includes('--help') || args.includes('-h')) {
   process.exit(0);
 }
 
-module.exports = { run: deleteDuplicateApplications };
-
 // Run the script
-if (require.main === module) deleteDuplicateApplications();
+deleteDuplicateApplications();

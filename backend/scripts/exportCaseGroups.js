@@ -1,6 +1,5 @@
 const mongoose = require("mongoose");
-const { listAssignments } = require("../services/caseGroupStore");
-const { readActiveCycle } = require("../config/cycleConfig");
+const CaseGroupAssignment = require("../models/CaseGroupAssignment");
 const Application = require("../models/Application");
 const fs = require("fs");
 const path = require("path");
@@ -13,11 +12,12 @@ const exportCaseGroups = async () => {
   try {
     // Connect to MongoDB
     await mongoose.connect(process.env.MONGO_URI);
-    const cycle = await readActiveCycle();
     console.log("Connected to MongoDB");
 
     // Get all case group assignments
-    const assignments = await listAssignments(cycle);
+    const assignments = await CaseGroupAssignment.find()
+      .populate('applicationId')
+      .sort({ candidateType: 1, timeSlot: 1, groupNumber: 1 });
 
     console.log(`\n📊 Found ${assignments.length} case group assignments`);
 
@@ -78,7 +78,26 @@ const exportCaseGroups = async () => {
     // Generate summary
     console.log(`\n📈 Export Summary:`);
     
-    console.log(`Cycle: ${cycle}`);
+    const summary = await CaseGroupAssignment.aggregate([
+      {
+        $group: {
+          _id: {
+            candidateType: "$candidateType",
+            timeSlot: "$timeSlot"
+          },
+          count: { $sum: 1 },
+          groups: { $addToSet: "$groupNumber" }
+        }
+      },
+      {
+        $sort: { "_id.candidateType": 1, "_id.timeSlot": 1 }
+      }
+    ]);
+
+    summary.forEach(stat => {
+      const groupCount = stat.groups.length;
+      console.log(`- ${stat._id.candidateType} ${stat._id.timeSlot}: ${stat.count} people in ${groupCount} groups`);
+    });
 
     // Show file size
     const stats = fs.statSync(filepath);

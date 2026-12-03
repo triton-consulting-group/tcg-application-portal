@@ -1,157 +1,126 @@
+# AWS S3 Configuration Guide
+
+## Overview
+This application now supports both local file storage (for development) and AWS S3 storage (for production). Files are automatically stored in S3 when properly configured, with fallback to local storage.
+
+## Environment Variables
+
+Add these to your `.env` file for S3 storage:
+
+```bash
 # AWS S3 Configuration
+AWS_ACCESS_KEY_ID=your_aws_access_key_id
+AWS_SECRET_ACCESS_KEY=your_aws_secret_access_key
+AWS_REGION=us-west-2
+S3_BUCKET_NAME=tcg-application-portal-files
 
-The portal stores resumes, transcripts and profile pictures in one private S3 bucket. If the S3 variables are not set, it falls back to local disk (`backend/uploads/`) for development.
+# Optional: CloudFront CDN for faster file access
+CLOUDFRONT_DOMAIN=your-cloudfront-domain.cloudfront.net
+```
 
-Use `<bucket-name>` and `<region>` below as placeholders. Do not commit real values.
+## AWS Setup Instructions
 
-## How files move today
+### 1. Create S3 Bucket
+1. Go to AWS S3 Console
+2. Create a new bucket with name: `tcg-application-portal-files`
+3. Configure bucket permissions for public read access
+4. Enable CORS if needed
 
-- **Upload:** the browser posts the form to the backend, which writes to S3 with `multer-s3` (`routes/applications.js`, ACL `private`, SSE `AES256`). The browser never talks to S3 directly, so the bucket needs **no CORS configuration**.
-- **Download:** the frontend calls `GET /api/applications/file-url/*` (`routes/applications.js`). The route checks that the caller is an active admin or the applicant who owns the file (`middleware/fileAccess.js`), then returns a 1 hour signed URL (`config/s3Config.js`). The frontend opens that URL.
-- **Stored value:** the database keeps the full `https://<bucket>.s3.<region>.amazonaws.com/<key>` URL that multer-s3 returns. `toFileKey` (`middleware/fileAccess.js`) reduces it to the key before signing. The stored URL is an identifier, not a link to open directly.
+### 2. Create IAM User
+1. Go to AWS IAM Console
+2. Create a new user with programmatic access
+3. Attach policy with S3 permissions:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": [
+           "s3:GetObject",
+           "s3:PutObject",
+           "s3:DeleteObject",
+           "s3:PutObjectAcl"
+         ],
+         "Resource": "arn:aws:s3:::tcg-application-portal-files/*"
+       },
+       {
+         "Effect": "Allow",
+         "Action": [
+           "s3:ListBucket"
+         ],
+         "Resource": "arn:aws:s3:::tcg-application-portal-files"
+       }
+     ]
+   }
+   ```
 
-## Prerequisite before turning on Block Public Access
-
-Resumes, transcripts and full-size images already open through signed URLs, so they do not need public reads. One place still uses the stored URL directly:
-
-- The list and card thumbnails in `frontend/src/Pages/AssociatePage.js` render with `<img src={app.image}>`, where `app.image` is the raw stored S3 URL.
-
-On a private bucket those two thumbnails return 403 and show a broken image. Nothing else breaks (clicking a thumbnail still opens the signed full-size image). Either:
-
-1. Ship a frontend change that signs thumbnail URLs through `file-url` (as the detail view in `AssociatePage.js` already does), then enable Block Public Access, or
-2. Enable it now and accept broken list thumbnails until that fix lands.
-
-Before enabling it, also confirm the bucket has no public-read bucket policy left over from the older version of this guide. Delete any statement with `"Principal": "*"` and `s3:GetObject`.
-
-## Environment variables
-
-Read in `backend/config/s3Config.js` (set them in Railway for production):
-
-| Variable | Required | Notes |
-| --- | --- | --- |
-| `AWS_ACCESS_KEY_ID` | yes | Access key of the portal IAM user |
-| `AWS_SECRET_ACCESS_KEY` | yes | Secret for that key |
-| `S3_BUCKET_NAME` | yes | If any of these three is missing, the backend uses local storage |
-| `AWS_REGION` | no | Code defaults to `us-west-1`. Set it explicitly to the bucket's region |
-| `CLOUDFRONT_DOMAIN` | no | Only used by `getFileUrl` (`s3Config.js`), which no route calls today. Leave unset |
-
-## Bucket setup
-
-1. **Create the bucket** in the club-owned AWS account, in one region, named `<bucket-name>`.
-2. **Block Public Access:** turn on all four settings (block new ACLs, remove public ACLs, block new public policies, block public and cross-account access through public policies). See the prerequisite above first.
-3. **Default encryption:** SSE-S3 (AES-256). The code already requests `AES256` on every upload; the default covers anything else.
-4. **Bucket policy:** deny non-TLS requests. Nothing here grants public access.
-
+### 3. Bucket Policy (for public read access)
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "DenyInsecureTransport",
-      "Effect": "Deny",
+      "Sid": "PublicReadGetObject",
+      "Effect": "Allow",
       "Principal": "*",
-      "Action": "s3:*",
-      "Resource": [
-        "arn:aws:s3:::<bucket-name>",
-        "arn:aws:s3:::<bucket-name>/*"
-      ],
-      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::tcg-application-portal-files/*"
     }
   ]
 }
 ```
 
-5. **Object Ownership:** the code sends `acl: 'private'` on upload. If uploads fail with `AccessControlListNotSupported`, set Object Ownership to "Bucket owner preferred". Keep Block Public Access on either way.
-6. **CORS:** leave empty.
-
-## IAM user for the portal
-
-Create an IAM user (for example `tcg-portal-app`) with no console access and attach only this policy. It covers exactly one bucket.
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "PortalObjectAccess",
-      "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:PutObjectAcl",
-        "s3:AbortMultipartUpload",
-        "s3:GetObject",
-        "s3:DeleteObject"
-      ],
-      "Resource": "arn:aws:s3:::<bucket-name>/*"
-    },
-    {
-      "Sid": "PortalBucketProbe",
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::<bucket-name>"
-    }
-  ]
-}
+## File Structure in S3
+Files are organized in the following structure:
+```
+tcg-application-portal-files/
+├── resumes/
+│   └── 1234567890-resume.pdf
+├── transcripts/
+│   └── 1234567890-transcript.pdf
+├── images/
+│   └── 1234567890-profile.jpg
+└── other/
+    └── 1234567890-document.pdf
 ```
 
-Why each action is there:
+## Benefits of S3 Storage
 
-| Action | Code that needs it |
-| --- | --- |
-| `s3:PutObject` | multer-s3 upload, `routes/applications.js` |
-| `s3:PutObjectAcl` | upload sends `acl: 'private'`, `routes/applications.js` |
-| `s3:AbortMultipartUpload` | multer-s3 switches to a multipart upload for larger files (the limit is 10 MB) and aborts it if the upload fails |
-| `s3:GetObject` | signed download URLs, `s3Config.js`; a signed URL only works if the signing user can read the object |
-| `s3:DeleteObject` | `deleteFile` in `config/s3Config.js`. The data retention purge script (`scripts/purgeOldApplicants.js`) deletes files with this key, so keep it |
-| `s3:ListBucket` | startup `HeadBucket` probe, `s3Config.js`. A failure only logs, but the probe needs this permission |
+### ✅ Production Ready
+- Files persist across server restarts
+- Multiple server instances can access the same files
+- Scalable and reliable
 
-Do not grant `s3:*`, `Resource: "*"`, or any access to the archive bucket. The separate archive bucket (see `ARCHIVE_BUCKET.md`) is deliberately not reachable with this key.
+### ✅ Global Access
+- Files accessible from anywhere
+- CDN support for faster loading
+- No server bandwidth usage for file serving
 
-## Rotating the access key
+### ✅ Security
+- Fine-grained access control
+- Signed URLs for private files
+- Automatic backup and versioning
 
-1. IAM, user `tcg-portal-app`, Security credentials, **Create access key** (a user can hold two).
-2. Put the new `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the Railway service variables.
-3. Redeploy the backend.
-4. Confirm: the deploy log shows the S3 bucket test succeeding, a test application uploads a resume, and the admin page opens that resume.
-5. Set the old key to **Inactive**. If anything fails, reactivate it and investigate.
-6. Delete the old key after a week with no errors.
+## Development vs Production
 
-Rotate at least yearly, and whenever someone with access to the Railway variables leaves.
+### Development (Local Storage)
+- Files stored in `backend/uploads/` directory
+- No AWS configuration needed
+- Files lost on server restart
 
-## Root account hygiene
+### Production (S3 Storage)
+- Files stored in AWS S3
+- Requires AWS credentials
+- Files persist and are globally accessible
 
-- The root email is a club-owned address (shared mailbox), not a personal one.
-- MFA is on for root, with the device or passkey held by a club owner.
-- No root access keys exist. Delete any that do.
-- Two club owners hold recovery (root email and MFA), so one person leaving cannot lock the club out.
-- Day-to-day work uses IAM users or roles with MFA. Root is for billing and account recovery only.
-- The app key is the only AWS credential Railway holds. It cannot touch IAM, billing or other buckets.
+## Migration from Local to S3
 
-## Folder structure
+If you have existing files in local storage, you can migrate them to S3 using the migration script (to be created if needed).
 
-```
-<bucket-name>/
-  resumes/       1234567890-resume.pdf
-  transcripts/   1234567890-transcript.pdf
-  images/        1234567890-profile.jpg
-  other/
-```
+## Testing
 
-Keys are built in `routes/applications.js` as `<folder>/<timestamp>-<sanitised name>`.
+1. **Without S3**: Files stored locally, accessible via `/uploads/filename`
+2. **With S3**: Files stored in S3, accessible via S3 URLs or CloudFront
 
-## Local fallback (development)
-
-With no S3 variables set, files go to `backend/uploads/` and are served from `/uploads` (`server.js`). The directory is gitignored and not persistent on Railway, so do not use it in production.
-
-## Verification checklist
-
-- [ ] All four Block Public Access settings are on (bucket and account level).
-- [ ] No bucket policy statement allows `Principal: "*"` except the TLS deny.
-- [ ] Default encryption shows SSE-S3.
-- [ ] The portal IAM user has only the policy above, with no other attached or inline policies.
-- [ ] Opening a raw `https://<bucket-name>.s3.<region>.amazonaws.com/resumes/<file>` URL in a private window returns AccessDenied.
-- [ ] A test application uploads a resume, transcript and image.
-- [ ] As admin, the resume and transcript open through the portal.
-- [ ] The old access key is inactive after rotation.
-- [ ] Root has MFA, a club-owned email and no access keys.
-- [ ] The app key cannot read the archive bucket (`aws s3 ls s3://<archive-bucket-name>` with the app key returns AccessDenied).
+The application automatically detects S3 configuration and switches between storage methods.

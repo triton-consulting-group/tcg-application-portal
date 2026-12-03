@@ -1,10 +1,3 @@
-jest.mock("../services/auditLog");
-jest.mock("../services/portalSettings", () => ({
-  loadSettings: (req, res, next) => {
-    req.portalSettings = { window: require("../config/deadlineConfig"), caseNight: require("../config/caseNightConfig") };
-    next();
-  }
-}));
 const mockVerifyIdToken = jest.fn();
 jest.mock("../config/firebaseAdmin", () => ({
   getFirebaseAuth: () => ({ verifyIdToken: mockVerifyIdToken })
@@ -19,7 +12,7 @@ jest.mock("../config/s3Config", () => ({
   },
   getFileTypeAndPath: jest.fn(),
   getFileUrl: jest.fn(),
-  getSignedUrl: jest.fn(async () => "https://signed.example/url"),
+  getSignedUrl: jest.fn(() => "https://signed.example/url"),
   isS3Configured: jest.fn(() => false)
 }));
 
@@ -102,19 +95,6 @@ test("local-storage mode returns a backend URL for the owner", async () => {
   Application.find.mockReturnValue({ lean: jest.fn().mockResolvedValue([{ resume: "/uploads/123-a.pdf" }]) });
   const res = await get("/uploads/123-a.pdf", bearer);
   expect(res.status).toBe(200);
-  const url = new URL((await res.json()).url);
-  expect(url.pathname).toBe("/api/applications/local-file/uploads%2F123-a.pdf");
-  expect(url.searchParams.get("signature")).toMatch(/^[a-f0-9]{64}$/);
-  expect(Number(url.searchParams.get("expires"))).toBeGreaterThan(Date.now());
+  expect((await res.json()).url).toMatch(/\/uploads\/123-a\.pdf$/);
   expect(s3Config.getSignedUrl).not.toHaveBeenCalled();
-});
-
-test("successful link issuance records the verified actor and opaque file reference", async () => {
-  mockVerifyIdToken.mockResolvedValue({ email: "viewer@example.test", email_verified: true });
-  Admin.findOne.mockResolvedValue({ role: "admin" });
-  const res = await get(MY_RESUME, bearer);
-  expect(res.status).toBe(200);
-  expect(require("../services/auditLog").recordAudit).toHaveBeenCalledWith({
-    action: "file.link", actor: "viewer@example.test", target: expect.stringMatching(/^[a-f0-9]{64}$/)
-  });
 });

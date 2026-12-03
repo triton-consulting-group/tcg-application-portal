@@ -1,5 +1,5 @@
 // One applicant and one admin, through the real frontend and backend:
-// apply -> confirmation -> view my application -> admin changes the status -> applicant privacy.
+// apply -> confirmation -> view my application -> admin changes the status -> applicant sees it.
 const { test, expect } = require("@playwright/test");
 const cfg = require("../../loadtest/lib/config");
 
@@ -55,7 +55,7 @@ const field = (page, question) =>
 const file = (name, mimeType, body) => ({ name, mimeType, buffer: Buffer.from(body) });
 
 // Applicant and admin each get their own browser, like two different people
-test("applicant applies and can view their details while internal decisions remain private", async ({ page, browser }) => {
+test("applicant applies, admin moves them to case night, applicant sees the new status", async ({ page, browser }) => {
   await test.step("applicant signs in from the home page", async () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Apply Now" }).click();
@@ -69,7 +69,7 @@ test("applicant applies and can view their details while internal decisions rema
     await field(page, "What year are you? *").selectOption("3rd");
     await field(page, "What is your major? *").fill("Economics");
     await field(page, "Have you applied to TCG before? *").selectOption("No");
-    await field(page, "Are you applying as a tech candidate or non-tech candidate? *").selectOption("Tech");
+    await field(page, "Are you applying as a tech candidate or non-tech candidate?*").selectOption("Tech");
     await field(page, "Please submit your resume *").setInputFiles(file("resume.pdf", "application/pdf", "%PDF-1.4\n%%EOF\n"));
     await field(page, "Please submit your most recent college transcript. *")
       .setInputFiles(file("transcript.pdf", "application/pdf", "%PDF-1.4\n%%EOF\n"));
@@ -86,7 +86,7 @@ test("applicant applies and can view their details while internal decisions rema
   await test.step("applicant views their application", async () => {
     await page.getByRole("button", { name: "Return to Home" }).click();
     await page.getByRole("button", { name: "Apply Now" }).click();
-    await expect(page.getByText("Application received", { exact: true })).toBeVisible();
+    await expect(page.getByText("Application Status: Under Review")).toBeVisible();
     await page.getByRole("button", { name: "View & Edit My Application" }).click();
     await expect(page.getByText(`Email: ${APPLICANT.email}`)).toBeVisible();
     await expect(page.getByText(APPLICANT.name, { exact: true })).toBeVisible();
@@ -110,15 +110,9 @@ test("applicant applies and can view their details while internal decisions rema
     await adminContext.close();
   });
 
-  await test.step("applicant can still view their details without internal status", async () => {
+  await test.step("applicant sees the new status", async () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Apply Now" }).click();
-    await expect(page.getByText("Application received", { exact: true })).toBeVisible();
-    await expect(page.getByText(NEW_STATUS, { exact: false })).toHaveCount(0);
-    const read = page.waitForResponse(response => response.request().method() === "GET" && /\/api\/applications\/email\/[^/]+$/.test(response.url()));
-    await page.getByRole("button", { name: "View & Edit My Application" }).click();
-    const body = await (await read).json();
-    for (const key of ["status", "statusHistory", "comments"]) expect(body).not.toHaveProperty(key);
-    await expect(page.getByText(APPLICANT.name, { exact: true })).toBeVisible();
+    await expect(page.getByText(`Application Status: ${NEW_STATUS}`)).toBeVisible();
   });
 });

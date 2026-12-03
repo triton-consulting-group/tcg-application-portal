@@ -1,4 +1,3 @@
-const { markExpiredToken } = require("./tokenExpiry");
 const { getFirebaseAuth } = require("../config/firebaseAdmin");
 
 // Verifies the request carries a valid, email-verified Firebase ID token
@@ -28,7 +27,6 @@ const verifyFirebaseOwner = async (req, res, next) => {
     req.verifiedEmail = decoded.email; // used by the per-user rate limiter
     next();
   } catch (error) {
-    markExpiredToken(res, error);
     console.error("❌ Error verifying Firebase token:", error);
     res.status(401).json({ error: "❌ Invalid or expired authentication token." });
   }

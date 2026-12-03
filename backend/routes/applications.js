@@ -3,33 +3,18 @@ const mongoose = require("mongoose");
 const multer = require("multer");
 const multerS3 = require("multer-s3");
 const router = express.Router();
-const { withAuditTransaction, recordAudit, fileReference } = require("../services/auditLog");
 const Application = require("../models/Application");
-const { getActiveCycle, selectCycle } = require("../config/cycleConfig");
-const { summaryPipeline } = require("../services/applicationSummary");
 const path = require("path");
 const { applicationSubmissionLimiter, generalApiLimiter } = require("../middleware/rateLimiter");
-const { requireApplicationEditPermission, requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, requireSuperAdmin, getVerifiedEmail } = require("../middleware/adminPermissions");
+const { requireStatusChangePermission, requireCommentPermission, requireDeleteCommentPermission, requireAdminAuth, getVerifiedEmail } = require("../middleware/adminPermissions");
 const { verifyFirebaseOwner } = require("../middleware/firebaseAuth");
 const { requireFileAccess } = require("../middleware/fileAccess");
-const { s3Client, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured, getSignedUrl } = require("../config/s3Config");
-const { decodeUploadName, safeFileName, uploadMetadata } = require("../utils/uploadFilename");
-const { extensionOf, resolveFamily, isFamilyAllowedForField, fieldRejectionMessage } = require("../utils/fileSignature");
-const { withSignatureCheck, uploadRejected } = require("../utils/signatureStorage");
-const { createLocalFileUrl, serveLocalFile } = require("../services/localFiles");
-const { scopeApplicationRead, requireApplicationExport } = require("../middleware/applicationAccess");
-const { loadSettings } = require("../services/portalSettings");
-router.use(loadSettings);
+const CASE_NIGHT_CONFIG = require("../config/caseNightConfig");
+const DEADLINE_CONFIG = require("../config/deadlineConfig");
+const { s3, S3_CONFIG, getFileTypeAndPath, getFileUrl, isS3Configured } = require("../config/s3Config");
 const { normalizePhone } = require("../utils/phone");
-const { applicantSchedule } = require("../services/interviewSchedule");
 const { parseCaseNightPreferences } = require("../utils/caseNightPreferences");
-const { toApplicantView } = require("../utils/applicantView");
-const { EDITABLE_STATUS_FILTER, isEditableStatus, isDeadlinePassed } = require("../utils/applicationStatus");
-const { csvCell } = require("../utils/csv");
-const { emailService } = require("../config/emailConfig");
 
-const LOCKED_APPLICATION_ERROR = "❌ Your application can't be edited after a decision has been made.";
-const DEADLINE_LOCKED_ERROR = "❌ The application deadline has passed, so it can no longer be edited.";
 const INVALID_PHONE_ERROR = "❌ Please enter a valid phone number (10-digit US number, or international starting with +).";
 const DUPLICATE_APPLICATION_ERROR = "❌ You've already submitted an application. Use View My Application to edit it.";
 
@@ -44,12 +29,6 @@ function parseMaybeDate(val) {
   const d = new Date(val);
   return isNaN(d.getTime()) ? null : d;
 }
-// Lock inputs for applicant edits: the application deadline from portal settings. Like the
-// window routes, the deadline only applies while window enforcement (isActive) is on.
-const lockOptions = (req) => ({
-  deadline: req.portalSettings.window.isActive ? parseMaybeDate(req.portalSettings.window.applicationDeadline) : null,
-  now: nowUtc()
-});
 function nowUtc() {
   return new Date(); // backend runs in UTC; compute consistently
 }
@@ -68,28 +47,94 @@ let storage, upload;
 if (isS3Configured()) {
   console.log("✅ Using S3 storage for file uploads");
   
+  const region = process.env.AWS_REGION || 'us-west-1';
+  
+  // Create a dedicated S3 instance specifically for multer-s3 with bulletproof region config
+  const AWS = require('aws-sdk');
+  
+  // Set global AWS region configuration
+  AWS.config.update({
+    region: region || 'us-west-1',
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+    signatureVersion: 'v4'
+  });
+  
+  // Force AWS SDK to use explicit configuration
+  const multerS3Instance = new AWS.S3({
+    region: region || 'us-west-1',
+    signatureVersion: 'v4',
+    s3ForcePathStyle: false,
+    useAccelerateEndpoint: false
+    // Remove explicit endpoint - let AWS SDK determine it automatically
+  });
+  
+  console.log(`📍 Multer S3 instance region: ${region}`);
   console.log(`🪣 Target bucket: ${S3_CONFIG.bucketName}`);
-
+  console.log(`� S3 instance config:`, {
+    region: multerS3Instance.config.region,
+    endpoint: multerS3Instance.endpoint?.host || 'auto-detected'
+  });
+  
   storage = multerS3({
-    s3: s3Client,
+    s3: s3, // Use the pre-configured S3 instance from s3Config
     bucket: S3_CONFIG.bucketName,
-    // Stored Content-Type comes from the bytes withSignatureCheck verified, not from sniffing or the client.
-    contentType: (req, file, cb) => cb(null, file.detectedContentType),
+    contentType: multerS3.AUTO_CONTENT_TYPE,
     acl: 'private',
     serverSideEncryption: 'AES256',
     cacheControl: 'max-age=31536000',
     key: function (req, file, cb) {
       try {
         const { fileType, s3Path } = getFileTypeAndPath(file.fieldname, file.mimetype);
-        const fallback = file.fieldname === "image" ? "profile_image" : `file_${fileType}`;
-        cb(null, `${s3Path}${Date.now()}-${safeFileName(decodeUploadName(file.originalname), fallback)}`);
+        const originalName = file.originalname || "file";
+        const normalized = originalName.normalize("NFC");
+        const ext = path.extname(normalized);
+        const nameWithoutExt = path.basename(normalized, ext);
+
+        // Special handling for images - more aggressive sanitization
+        if (file.fieldname === 'image') {
+          // For images, use an even more conservative approach
+          let safeName = nameWithoutExt
+            .replace(/[^\x00-\x7F]/g, "") // Remove all non-ASCII completely
+            .replace(/[^a-zA-Z0-9]/g, "") // Only allow alphanumeric
+            .substring(0, 20); // Limit length
+          
+          if (!safeName || safeName.length === 0) {
+            safeName = "profile_image";
+          }
+          
+          const finalName = `${safeName}${ext}`;
+          const s3Key = `${s3Path}${Date.now()}-${finalName}`; // No encoding for images
+          
+          cb(null, s3Key);
+          return;
+        }
+
+        // Regular handling for other files
+        let safeName = nameWithoutExt
+          .replace(/[^\x00-\x7F]/g, "_")
+          .replace(/[^a-zA-Z0-9._-]/g, "_")
+          .replace(/_{2,}/g, "_")
+          .replace(/^_+|_+$/g, "");
+
+        if (!safeName) safeName = `file_${fileType}`;
+
+        const finalName = `${safeName}${ext}`;
+        const s3Key = `${s3Path}${Date.now()}-${encodeURIComponent(finalName)}`;
+
+        
+        cb(null, s3Key);
       } catch (err) {
         console.error('❌ Error generating S3 key:', err);
         cb(err);
       }
     },
     metadata: function (req, file, cb) {
-      cb(null, uploadMetadata(file));
+      cb(null, { 
+        fieldName: file.fieldname,
+        originalName: file.originalname,
+        uploadedAt: new Date().toISOString()
+      });
     }
   });
 } else {
@@ -99,27 +144,44 @@ if (isS3Configured()) {
   storage = multer.diskStorage({
     destination: (req, file, cb) => cb(null, "uploads/"),
     filename: (req, file, cb) => {
-      cb(null, `${Date.now()}-${safeFileName(decodeUploadName(file.originalname), "file")}`);
+      // IMPROVED local filename sanitization - same logic as S3
+      const originalName = file.originalname;
+      const fileExtension = path.extname(originalName);
+      const nameWithoutExt = originalName.replace(fileExtension, '');
+      
+      let sanitizedName = nameWithoutExt
+        .replace(/[^\x00-\x7F]/g, '_') // Replace all non-ASCII with underscore
+        .replace(/[^a-zA-Z0-9._-]/g, '_') // Replace remaining special chars
+        .replace(/_{2,}/g, '_') // Replace multiple underscores with single
+        .replace(/^_+|_+$/g, ''); // Remove leading/trailing underscores
+      
+      // If name becomes empty (all Chinese), use a fallback
+      if (!sanitizedName || sanitizedName.length === 0) {
+        sanitizedName = 'file';
+      }
+      
+      const finalFilename = `${Date.now()}-${sanitizedName}${fileExtension}`;
+      cb(null, finalFilename);
     },
   });
 }
 
-upload = multer({
-  storage: withSignatureCheck(storage),
-  limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize, files: 3 },
-  // Here we only need to know what kind of file this claims to be: the extension decides, or the client
-  // MIME type when there is no usable extension. withSignatureCheck then checks the actual bytes.
+upload = multer({ 
+  storage: storage,
+  limits: { fileSize: S3_CONFIG.uploadSettings.maxFileSize },
   fileFilter: (req, file, cb) => {
-    const name = decodeUploadName(file.originalname);
-    const ext = extensionOf(name);
-    const family = resolveFamily(name, file.mimetype);
-    if (!family) {
-      return cb(uploadRejected(`❌ File type ${ext || "(none)"} is not allowed. Please upload a PDF, Word document, or image (JPG, PNG, WebP).`), false);
+    if (S3_CONFIG.uploadSettings.allowedMimeTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      const allowedExtensions = ['.pdf', '.jpg', '.jpeg', '.png', '.gif', '.doc', '.docx'];
+      const fileExtension = path.extname(file.originalname).toLowerCase();
+      if (allowedExtensions.includes(fileExtension)) {
+        console.log(`⚠️ Upload has MIME type ${file.mimetype} but extension ${fileExtension} is allowed`);
+        cb(null, true);
+      } else {
+        cb(new Error(`File type ${file.mimetype} and extension ${fileExtension} are not allowed`), false);
+      }
     }
-    if (!isFamilyAllowedForField(file.fieldname, family)) {
-      return cb(uploadRejected(fieldRejectionMessage(file.fieldname) || "❌ That file can't be uploaded here."), false);
-    }
-    cb(null, true);
   }
 });
 
@@ -131,7 +193,7 @@ upload = multer({
 router.get("/case-night-config", (req, res) => {
   try {
     addNoStore(res);
-    res.json(req.portalSettings.caseNight);
+    res.json(CASE_NIGHT_CONFIG);
   } catch (error) {
     console.error("❌ Error fetching case night config:", error);
     res.status(500).json({ error: "❌ Failed to fetch case night config." });
@@ -146,9 +208,9 @@ router.get("/window-status", (req, res) => {
   try {
     addNoStore(res);
 
-    const isActive = !!req.portalSettings.window.isActive;
-    const start = parseMaybeDate(req.portalSettings.window.applicationStart);
-    const deadline = parseMaybeDate(req.portalSettings.window.applicationDeadline);
+    const isActive = !!DEADLINE_CONFIG.isActive;
+    const start = parseMaybeDate(DEADLINE_CONFIG.applicationStart);
+    const deadline = parseMaybeDate(DEADLINE_CONFIG.applicationDeadline);
 
     const now = nowUtc();
     const hasStart = !!start;
@@ -165,8 +227,8 @@ router.get("/window-status", (req, res) => {
       isAfterDeadline,
       start: hasStart ? start.toISOString() : null,
       deadline: hasDeadline ? deadline.toISOString() : null,
-      preStartMessage: req.portalSettings.window.preStartMessage || "Applications are not open yet.",
-      deadlineMessage: req.portalSettings.window.message || "Application deadline has passed.",
+      preStartMessage: DEADLINE_CONFIG.preStartMessage || "Applications are not open yet.",
+      deadlineMessage: DEADLINE_CONFIG.message || "Application deadline has passed.",
       serverTime: now.toISOString(),
       timeUntilStart: isActive && hasStart && now < start ? (start - now) : null,
       timeRemaining: isActive && hasDeadline && now < deadline ? (deadline - now) : null,
@@ -182,16 +244,16 @@ router.get("/window-status", (req, res) => {
    =================================================== */
 // Rejects submissions and edits outside the window in deadlineConfig, before files reach S3
 const requireApplicationWindow = (req, res, next) => {
-  if (!req.portalSettings.window.isActive) return next();
+  if (!DEADLINE_CONFIG.isActive) return next();
   const now = nowUtc();
-  const start = parseMaybeDate(req.portalSettings.window.applicationStart);
-  const deadline = parseMaybeDate(req.portalSettings.window.applicationDeadline);
+  const start = parseMaybeDate(DEADLINE_CONFIG.applicationStart);
+  const deadline = parseMaybeDate(DEADLINE_CONFIG.applicationDeadline);
 
   if (start && now < start) {
     addNoStore(res);
     return res.status(400).json({
       error: "Applications are not open yet.",
-      message: req.portalSettings.window.preStartMessage || "Please check back when the application opens.",
+      message: DEADLINE_CONFIG.preStartMessage || "Please check back when the application opens.",
       start: start.toISOString(),
       serverTime: now.toISOString(),
       timeUntilStart: start - now
@@ -201,7 +263,7 @@ const requireApplicationWindow = (req, res, next) => {
     addNoStore(res);
     return res.status(400).json({
       error: "Application deadline has passed.",
-      message: req.portalSettings.window.message,
+      message: DEADLINE_CONFIG.message,
       deadline: deadline.toISOString(),
       serverTime: now.toISOString()
     });
@@ -209,99 +271,55 @@ const requireApplicationWindow = (req, res, next) => {
   next();
 };
 
-// Applicants must apply with a UCSD account (exact @ucsd.edu, no subdomains)
-const UCSD_EMAIL = /@ucsd\.edu$/i;
-
 // Submissions must come from a signed-in Google account; its verified email is the application's email
 const requireSignedInApplicant = async (req, res, next) => {
-  const email = await getVerifiedEmail(req, res);
+  const email = await getVerifiedEmail(req);
   if (!email) {
     return res.status(401).json({ error: "❌ Please sign in with Google before submitting your application." });
-  }
-  if (!UCSD_EMAIL.test(email)) {
-    return res.status(403).json({ error: "❌ Please sign in with your UCSD Google account (@ucsd.edu) to apply." });
   }
   req.applicantEmail = email.toLowerCase();
   next();
 };
 
-// Rejects edits to an application the board has decided on, before any new files reach S3.
-// Also sends the 404 for a missing application, so the route doesn't look it up again.
-const rejectLockedApplication = async (req, res, next) => {
-  try {
-    addNoStore(res);
-    const applicationKey = { cycle: getActiveCycle(req), email: req.params.email.toLowerCase() };
-    const application = await Application.findOne(applicationKey);
-    if (!application) {
-      return res.status(404).json({ error: "❌ No application found for this email." });
-    }
-    if (!isEditableStatus(application.status)) {
-      return res.status(403).json({ error: LOCKED_APPLICATION_ERROR });
-    }
-    const { deadline, now } = lockOptions(req);
-    if (isDeadlinePassed(deadline, now)) {
-      return res.status(403).json({ error: DEADLINE_LOCKED_ERROR });
-    }
-    res.locals.applicationKey = applicationKey;
-    next();
-  } catch (error) {
-    console.error("❌ Error checking application lock:", error);
-    res.status(500).json({ error: "❌ Failed to update application." });
-  }
-};
-
 /* ===================================================
    File Upload Error Handler Middleware
    =================================================== */
-const UPLOAD_FAILED_MESSAGE =
-  "❌ We couldn't upload your files. Please try again in a few minutes. If it keeps failing, contact the TCG tech team.";
-
 const handleUploadError = (error, req, res, next) => {
-  console.error(`❌ Upload error: ${error.code || error.name}: ${error.message}`);
-
+  console.error('❌ Upload error:', error);
+  console.error('📍 Error region:', error.region);
+  console.error('🔧 Expected region:', process.env.AWS_REGION || 'us-west-1');
+  
+  if (error.code === 'SignatureDoesNotMatch') {
+    console.error('🔐 S3 Signature error - likely caused by special characters in filename');
+    console.error('🔍 Debugging info:');
+    console.error('   - AWS_REGION env var:', process.env.AWS_REGION);
+    console.error('   - S3_BUCKET_NAME:', process.env.S3_BUCKET_NAME);
+    console.error('   - Error region:', error.region);
+    
+    // Check if this is likely an image upload issue
+    const isImageError = req.files && req.files.image;
+    const errorMessage = isImageError 
+      ? "❌ Profile picture upload failed. Please rename your image file using only English letters and numbers (e.g., 'profile.jpg' instead of '照片.jpg')."
+      : "❌ File upload failed. Please make sure your file names don't contain special characters.";
+    
+    return res.status(400).json({ error: errorMessage });
+  }
+  
   if (error.code === 'LIMIT_FILE_SIZE') {
     return res.status(413).json({ 
       error: "❌ File too large. Maximum file size is 10MB." 
     });
   }
-
-  if (error.code === 'UPLOAD_REJECTED' || (error.message && error.message.includes('File type'))) {
+  
+  if (error.message && error.message.includes('File type')) {
     return res.status(400).json({ error: error.message });
   }
-
-  if (error.code === 'LIMIT_FILE_COUNT') {
-    return res.status(400).json({
-      error: "❌ Too many files. Upload at most three: a resume, a transcript and a profile picture."
-    });
-  }
-
-  if (error.code === 'LIMIT_UNEXPECTED_FILE') {
-    return res.status(400).json({
-      error: "❌ Unexpected file. Upload one resume, one transcript and one profile picture only."
-    });
-  }
-
-  if (error.name === 'MulterError') {
-    return res.status(400).json({
-      error: "❌ File upload error. Please check your files and try again."
-    });
-  }
-
-  return res.status(500).json({ error: UPLOAD_FAILED_MESSAGE });
+  
+  // Default error
+  return res.status(500).json({ 
+    error: "❌ File upload error. Please try again." 
+  });
 };
-
-// Best-effort: runs after the response is sent; a failure is recorded, never thrown
-async function sendConfirmationEmail(application) {
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_APP_PASSWORD) return;
-  try {
-    const result = await emailService.sendApplicationConfirmation(application);
-    await Application.updateOne({ _id: application._id }, { $set: result.success
-      ? { confirmationEmailSent: true, confirmationEmailSentAt: new Date(), confirmationEmailError: null }
-      : { confirmationEmailSent: false, confirmationEmailError: result.error } });
-  } catch (error) {
-    console.error(`❌ Confirmation email bookkeeping failed for ${application._id}:`, error.message);
-  }
-}
 
 /* ===================================================
    Submission (with start-time + deadline gating)
@@ -332,7 +350,6 @@ router.post(
 
       // Create application
       const newApplication = new Application({
-        cycle: getActiveCycle(req),
         email: req.applicantEmail, // from the verified sign-in, never the form
         fullName: req.body.fullName,
         phoneNumber,
@@ -363,14 +380,11 @@ router.post(
       const beforeResponse = Date.now();
       res.status(201).json({
         message: "✅ Application submitted successfully!",
-        application: toApplicantView(newApplication, lockOptions(req)),
+        application: newApplication,
       });
       const afterResponse = Date.now();
       console.log(`⏱️ Response sent (${afterResponse - beforeResponse}ms)`);
       console.log(`⏱️ Total request time: ${afterResponse - startTime}ms`);
-
-      // Confirmation email goes out after the response, so the applicant never waits on it
-      sendConfirmationEmail(newApplication);
     } catch (error) {
       if (error.code === 11000 || error.name === 'ValidationError') {
         // These errors echo the applicant's email / field values, so don't log them in full
@@ -380,13 +394,21 @@ router.post(
       }
 
       if (error.code === 11000) {
-        // Unique index on cycle and email
+        // Unique index on email
         res.status(409).json({ error: DUPLICATE_APPLICATION_ERROR });
       } else if (error.name === 'ValidationError') {
         res.status(400).json({ error: `❌ ${Object.values(error.errors).map(e => e.message).join(', ')}` });
-      } else if ((error.message && error.message.includes('signature')) || error.code === 'SignatureDoesNotMatch') {
-        console.error("🔐 S3 signature error:", error.code || error.message);
-        res.status(500).json({ error: UPLOAD_FAILED_MESSAGE });
+      } else if (error.message && error.message.includes('signature')) {
+        // Check for specific S3 signature errors
+        console.error("🔐 S3 Signature Error - likely caused by special characters in filename");
+        res.status(400).json({ 
+          error: "❌ File upload failed. Please make sure your file names don't contain special characters."
+        });
+      } else if (error.code === 'SignatureDoesNotMatch') {
+        console.error("🔐 S3 SignatureDoesNotMatch - likely caused by special characters in filename");
+        res.status(400).json({ 
+          error: "❌ File upload failed. Please make sure your file names don't contain special characters." 
+        });
       } else if (error.message && error.message.includes('Access Denied')) {
         console.error("🚫 S3 Access Denied - Check bucket permissions");
         res.status(500).json({ 
@@ -415,14 +437,14 @@ router.get("/deadline-status", (req, res) => {
   try {
     addNoStore(res);
     const now = nowUtc();
-    const deadline = parseMaybeDate(req.portalSettings.window.applicationDeadline);
-    const isDeadlinePassed = req.portalSettings.window.isActive && deadline ? now > deadline : false;
+    const deadline = parseMaybeDate(DEADLINE_CONFIG.applicationDeadline);
+    const isDeadlinePassed = deadline ? now > deadline : false;
     
     res.json({
-      isActive: !!req.portalSettings.window.isActive,
+      isActive: !!DEADLINE_CONFIG.isActive,
       isDeadlinePassed,
       deadline: deadline ? deadline.toISOString() : null,
-      message: isDeadlinePassed ? req.portalSettings.window.message : null,
+      message: isDeadlinePassed ? DEADLINE_CONFIG.message : null,
       timeRemaining: (deadline && now < deadline) ? Math.max(0, deadline - now) : null
     });
   } catch (error) {
@@ -431,27 +453,11 @@ router.get("/deadline-status", (req, res) => {
   }
 });
 
-// Cycle-scoped lightweight dashboard summaries.
-router.get("/summaries", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res, next) => {
-  try { addNoStore(res); res.json(await Application.aggregate(summaryPipeline({ cycle: req.cycle, ...req.applicationReadFilter }))); } catch (error) { next(error); }
-});
-
-router.get("/cycles", requireAdminAuth, generalApiLimiter, async (req, res) => {
-  try {
-    addNoStore(res);
-    const activeCycle = getActiveCycle(req);
-    const cycles = await Application.distinct("cycle");
-    res.json({ activeCycle, cycles: [...new Set([activeCycle, ...cycles.filter(Boolean)])].sort().reverse() });
-  } catch (error) {
-    res.status(500).json({ error: "Failed to fetch recruitment cycles." });
-  }
-});
-
 // All applications (array only)
-router.get("/all", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res) => {
+router.get("/all", requireAdminAuth, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
-    const applications = await Application.find({ cycle: req.cycle, ...req.applicationReadFilter }).sort({ createdAt: -1 }).lean();
+    const applications = await Application.find().sort({ createdAt: -1 }).lean();
     res.json(applications);
   } catch (error) {
     console.error("❌ Error fetching all applications:", error);
@@ -460,7 +466,7 @@ router.get("/all", requireAdminAuth, selectCycle, scopeApplicationRead, generalA
 });
 
 // Paginated list
-router.get("/", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res) => {
+router.get("/", requireAdminAuth, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const page = parseInt(req.query.page) || 1;
@@ -468,8 +474,8 @@ router.get("/", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiL
     const maxLimit = 200;
     const actualLimit = Math.min(limit, maxLimit);
     const skip = (page - 1) * actualLimit;
-    const totalApplications = await Application.countDocuments({ cycle: req.cycle, ...req.applicationReadFilter });
-    const applications = await Application.find({ cycle: req.cycle, ...req.applicationReadFilter })
+    const totalApplications = await Application.countDocuments();
+    const applications = await Application.find()
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(actualLimit)
@@ -497,32 +503,20 @@ router.get("/", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiL
   }
 });
 
-// A local file is served only through a short-lived capability issued below.
-router.get("/local-file/:key", serveLocalFile);
-
 // Signed file URL - admins, or the applicant who owns the file
 router.get("/file-url/*", requireFileAccess, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const s3Key = req.fileKey; // normalized and authorized by requireFileAccess
-    const url = isS3Configured()
-      ? await getSignedUrl(s3Key, 3600)
-      : createLocalFileUrl(s3Key);
-    await recordAudit({ action: "file.link", actor: req.verifiedEmail, target: fileReference(s3Key) });
-    res.json({ url });
+    if (!isS3Configured()) {
+      return res.json({ url: `${process.env.BACKEND_URL || 'http://localhost:5002'}/${s3Key}` });
+    }
+    const { getSignedUrl } = require("../config/s3Config");
+    const signedUrl = getSignedUrl(s3Key, 3600);
+    res.json({ url: signedUrl });
   } catch (error) {
     console.error("❌ Error generating file URL:", error);
     res.status(500).json({ error: "❌ Failed to generate file URL." });
-  }
-});
-
-router.get("/email/:email/schedule", verifyFirebaseOwner, generalApiLimiter, async (req, res, next) => {
-  try {
-    addNoStore(res);
-    const schedules = await applicantSchedule(getActiveCycle(req), req.verifiedEmail);
-    res.json({ schedules });
-  } catch (error) {
-    next(error);
   }
 });
 
@@ -531,18 +525,18 @@ router.get("/email/:email", verifyFirebaseOwner, generalApiLimiter, async (req, 
   try {
     addNoStore(res);
     const { email } = req.params;
-    const application = await Application.findOne({ cycle: getActiveCycle(req), email: email.toLowerCase() });
+    const application = await Application.findOne({ email: email.toLowerCase() });
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this email." });
     }
-    res.json(toApplicantView(application, lockOptions(req)));
+    res.json(application);
   } catch (error) {
     console.error("❌ Error fetching application by email:", error);
     res.status(500).json({ error: "❌ Failed to fetch application." });
   }
 });
 
-router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicationExport, generalApiLimiter, async (req, res) => {
+router.get("/export-by-status", requireAdminAuth, generalApiLimiter, async (req, res) => {
   try {
     let { statuses } = req.query;
     
@@ -556,7 +550,6 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicatio
       : statuses.split(',').map(s => s.trim());
 
     const applications = await Application.find({ 
-      cycle: req.cycle,
       status: { $in: statusArray } 
     })
       .sort({ createdAt: -1 })
@@ -580,7 +573,6 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicatio
       'Reason',
       'Zombie Answer',
       'Additional Info',
-      'Cycle',
       'Created Date',
       'Created Time',
       'Updated Date',
@@ -591,32 +583,27 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicatio
 
     applications.forEach(app => {
       const row = [
-        app.fullName,
-        app.email,
-        app.phoneNumber,
-        app.major,
-        app.studentYear,
-        app.candidateType,
-        (app.caseNightPreferences || []).join(', '),
-        app.status,
-        app.appliedBefore,
-        app.reason,
-        app.zombieAnswer,
-        app.additionalInfo,
-        app.cycle,
-        new Date(app.createdAt).toLocaleDateString(),
-        new Date(app.createdAt).toLocaleTimeString(),
-        new Date(app.updatedAt).toLocaleDateString(),
-        new Date(app.updatedAt).toLocaleTimeString()
-      ].map(csvCell);
+        `"${(app.fullName || '').replace(/"/g, '""')}"`, // Escape quotes in CSV
+        app.email || '',
+        app.phoneNumber || '',
+        `"${(app.major || '').replace(/"/g, '""')}"`,
+        app.studentYear || '',
+        app.candidateType || '',
+        `"${(app.caseNightPreferences || []).join(', ').replace(/"/g, '""')}"`,
+        app.status || '',
+        app.appliedBefore || '',
+        `"${(app.reason || '').replace(/"/g, '""')}"`,
+        `"${(app.zombieAnswer || '').replace(/"/g, '""')}"`,
+        `"${(app.additionalInfo || '').replace(/"/g, '""')}"`,
+        new Date(app.createdAt).toLocaleString(), // Splits across two cells due to comma
+        new Date(app.updatedAt).toLocaleString()
+      ];
       csvRows.push(row.join(','));
     });
 
 
     const csvContent = csvRows.join('\n');
 
-    await recordAudit({ action: "applications.exported", actor: req.verifiedEmail, target: req.cycle,
-      cycle: req.cycle, count: applications.length, resourceIds: applications.map((app) => app._id) });
     // Set response headers for file download
     res.setHeader('Content-Type', 'text/csv');
     const statusLabel = statusArray.length === 1 
@@ -633,7 +620,7 @@ router.get("/export-by-status", requireAdminAuth, selectCycle, requireApplicatio
 });
 
 // By ID - require admin authentication
-router.get("/:id", requireAdminAuth, selectCycle, scopeApplicationRead, generalApiLimiter, async (req, res) => {
+router.get("/:id", requireAdminAuth, generalApiLimiter, async (req, res) => {
   try {
     addNoStore(res);
     const { id } = req.params;
@@ -654,9 +641,7 @@ router.get("/:id", requireAdminAuth, selectCycle, scopeApplicationRead, generalA
       });
     }
     
-    const allowed = req.applicationReadFilter?._id?.$in;
-    if (allowed && !allowed.some(value => String(value) === id)) return res.status(404).json({ error: "Application not found." });
-    const application = await Application.findOne({ _id: id, cycle: req.cycle });
+    const application = await Application.findById(id);
     if (!application) {
       return res.status(404).json({ error: "❌ No application found for this ID." });
     }
@@ -668,13 +653,18 @@ router.get("/:id", requireAdminAuth, selectCycle, scopeApplicationRead, generalA
 });
 
 // Update by email
-router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireApplicationWindow, rejectLockedApplication, upload.fields([
+router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireApplicationWindow, upload.fields([
   { name: "resume", maxCount: 1 },
   { name: "transcript", maxCount: 1 },
   { name: "image", maxCount: 1 },
-]), handleUploadError, async (req, res) => {
+]), async (req, res) => {
   try {
     addNoStore(res);
+    const { email } = req.params;
+    const existingApplication = await Application.findOne({ email: email.toLowerCase() });
+    if (!existingApplication) {
+      return res.status(404).json({ error: "❌ No application found for this email." });
+    }
 
     // Phone is optional on edit (only validated when sent)
     let phoneNumber;
@@ -708,19 +698,15 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
       updateData.image = isS3Configured() ? req.files["image"][0].location : `/uploads/${req.files["image"][0].filename}`;
     }
 
-    // Only matches while still Under Review, so a decision made during the upload isn't overwritten
     const updatedApplication = await Application.findOneAndUpdate(
-      { ...res.locals.applicationKey, status: EDITABLE_STATUS_FILTER },
+      { email: email.toLowerCase() },
       updateData,
       { new: true, runValidators: true }
     );
-    if (!updatedApplication) {
-      return res.status(403).json({ error: LOCKED_APPLICATION_ERROR });
-    }
 
     res.json({
       message: "✅ Application updated successfully!",
-      application: toApplicantView(updatedApplication, lockOptions(req)),
+      application: updatedApplication,
     });
   } catch (error) {
     console.error("❌ Error updating application:", error);
@@ -732,14 +718,18 @@ router.put("/email/:email", verifyFirebaseOwner, generalApiLimiter, requireAppli
 });
 
 // Status update
-router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) => {
+router.put("/:id", requireStatusChangePermission, async (req, res) => {
   try {
     addNoStore(res);
     const { status, notes } = req.body;
-    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "Invalid application id." });
 
     if (!["Under Review", "Case Night - Yes", "Case Night - No", "Final Interview - Yes", "Final Interview - No", "Final Interview - Maybe", "Accepted", "Rejected"].includes(status)) {
       return res.status(400).json({ error: "❌ Invalid status value" });
+    }
+
+    const currentApplication = await Application.findById(req.params.id);
+    if (!currentApplication) {
+      return res.status(404).json({ error: "❌ Application not found" });
     }
 
     const statusHistoryEntry = {
@@ -749,16 +739,14 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
       notes: notes || ""
     };
 
-    const updatedApplication = await withAuditTransaction(async (session) => {
-      const query = { _id: req.params.id, cycle: req.cycle };
-      const current = await Application.findOne(query, "status", { session });
-      if (!current) return null;
-      const updated = await Application.findOneAndUpdate(query, { status, $push: { statusHistory: statusHistoryEntry } }, { new: true, session });
-      await recordAudit({ action: "application.status", actor: req.verifiedEmail, target: req.params.id, applicationId: req.params.id,
-        cycle: req.cycle, previous: current.status, current: status }, session);
-      return updated;
-    });
-    if (!updatedApplication) return res.status(404).json({ error: "❌ Application not found" });
+    const updatedApplication = await Application.findByIdAndUpdate(
+      req.params.id,
+      { 
+        status,
+        $push: { statusHistory: statusHistoryEntry }
+      },
+      { new: true }
+    );
 
     res.json(updatedApplication);
   } catch (error) {
@@ -767,39 +755,19 @@ router.put("/:id", requireStatusChangePermission, selectCycle, async (req, res) 
    }
 });
 
-// Admin correction of an applicant's phone number
-router.patch("/:id/phone", requireApplicationEditPermission, selectCycle, async (req, res) => {
-  try {
-    addNoStore(res);
-    const phoneNumber = normalizePhone(req.body.phoneNumber);
-    if (!phoneNumber) {
-      return res.status(400).json({ error: INVALID_PHONE_ERROR });
-    }
-
-    const updatedApplication = await Application.findOneAndUpdate(
-      { _id: req.params.id, cycle: req.cycle },
-      { phoneNumber },
-      { new: true }
-    );
-    if (!updatedApplication) {
-      return res.status(404).json({ error: "❌ Application not found" });
-    }
-
-    res.json({ phoneNumber: updatedApplication.phoneNumber });
-  } catch (error) {
-    console.error("❌ Error updating phone number:", error);
-    res.status(500).json({ error: "❌ Failed to update phone number." });
-  }
-});
-
 // Comments
-router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, res) => {
+router.post("/:id/comment", requireCommentPermission, async (req, res) => {
   try {
     addNoStore(res);
     const { comment } = req.body;
 
     if (!comment) {
       return res.status(400).json({ error: "❌ Comment is required." });
+    }
+
+    const application = await Application.findById(req.params.id);
+    if (!application) {
+      return res.status(404).json({ error: "❌ Application not found" });
     }
 
     const commentEntry = {
@@ -810,15 +778,11 @@ router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, r
       adminName: req.admin.name
     };
 
-    const updatedApplication = await withAuditTransaction(async (session) => {
-      const updated = await Application.findOneAndUpdate(
-        { _id: req.params.id, cycle: req.cycle }, { $push: { comments: commentEntry } }, { new: true, session }
-      );
-      if (updated) await recordAudit({ action: "comment.added", actor: req.verifiedEmail,
-        target: String(commentEntry._id), applicationId: req.params.id, cycle: req.cycle }, session);
-      return updated;
-    });
-    if (!updatedApplication) return res.status(404).json({ error: "❌ Application not found" });
+    const updatedApplication = await Application.findByIdAndUpdate(
+      req.params.id,
+      { $push: { comments: commentEntry } },
+      { new: true }
+    );
 
     res.json({
       message: "✅ Comment added successfully",
@@ -833,19 +797,19 @@ router.post("/:id/comment", requireCommentPermission, selectCycle, async (req, r
 
 // Removes one comment with a single atomic $pull. Resolves to { application } on success,
 // or { missing: "application" | "comment" } saying which half of the lookup failed.
-async function deleteCommentById(applicationId, commentId, cycle, session) {
+async function deleteCommentById(applicationId, commentId) {
   const updated = await Application.findOneAndUpdate(
-    { _id: applicationId, cycle, "comments._id": commentId },
+    { _id: applicationId, "comments._id": commentId },
     { $pull: { comments: { _id: commentId } } },
-    { new: true, session }
+    { new: true }
   );
   if (updated) return { application: updated };
 
-  const exists = await Application.findOne({ _id: applicationId, cycle }, "_id", { session });
+  const exists = await Application.findById(applicationId);
   return { missing: exists ? "comment" : "application" };
 }
 
-router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, selectCycle, async (req, res) => {
+router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, async (req, res) => {
   try {
     addNoStore(res);
     const { id, commentId } = req.params;
@@ -854,12 +818,7 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, select
       return res.status(400).json({ error: "❌ Invalid application or comment id." });
     }
 
-    const result = await withAuditTransaction(async (session) => {
-      const outcome = await deleteCommentById(id, commentId, req.cycle, session);
-      if (outcome.application) await recordAudit({ action: "comment.removed", actor: req.verifiedEmail,
-        target: commentId, applicationId: id, cycle: req.cycle }, session);
-      return outcome;
-    });
+    const result = await deleteCommentById(id, commentId);
     if (result.missing === "application") {
       return res.status(404).json({ error: "❌ Application not found" });
     }
@@ -876,20 +835,6 @@ router.delete("/:id/comments/:commentId", requireDeleteCommentPermission, select
   } catch (error) {
     console.error("❌ Error deleting comment:", error);
     res.status(500).json({ error: "❌ Failed to delete comment." });
-  }
-});
-
-// Deletion uses the same normalized records as scheduling and grading.
-router.delete("/:id", requireAdminAuth, requireSuperAdmin, selectCycle, generalApiLimiter, async (req, res) => {
-  addNoStore(res);
-  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "Invalid application id." });
-  if (req.body?.confirmation !== req.params.id) return res.status(400).json({ error: "Confirm the application id before deleting." });
-  try {
-    const result = await require("../services/applicantCleanup").deleteApplicant(req.params.id, req.cycle, req.verifiedEmail);
-    res.json({ message: "Application deleted. Uploaded file cleanup is queued.", ...result });
-  } catch (error) {
-    if (!error.status) console.error("Application deletion failed:", error.code || error.name);
-    res.status(error.status || 500).json({ error: error.status ? error.message : "Unable to delete the application." });
   }
 });
 
