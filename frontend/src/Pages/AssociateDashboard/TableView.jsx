@@ -21,42 +21,32 @@ const TableView = ({
   setTechFilter,
 }) => (
   <div className="all-applications">
-    <div className="search-bar">
-      <input
-        type="text"
-        placeholder="Search by name, major, or email..."
-        onChange={(e) => setSearchTerm(e.target.value)}
-        style={{
-          backgroundColor: "white",
-          color: "#333",
-          border: "1px solid #ccc",
-          borderRadius: "5px",
-          padding: "12px",
-          fontSize: "14px",
-          outline: "none",
-          width: "100%",
-          maxWidth: "500px"
-        }}
-        onFocus={(e) => {
-          e.target.style.borderColor = "#007bff";
-        }}
-        onBlur={(e) => {
-          e.target.style.borderColor = "#ccc";
-        }}
-      />
-      <select aria-label="Candidate track" value={techFilter} onChange={event => setTechFilter(event.target.value)}>
-        <option value="all">All Applications</option>
-        <option value="tech">Tech Only</option>
-        <option value="non-tech">Non-Tech Only</option>
+    <div className="search-bar dash-filters">
+      <label className="dash-search">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2" />
+          <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+        <input
+          type="text"
+          placeholder="Search by name, major, or email..."
+          onChange={(e) => setSearchTerm(e.target.value)}
+        />
+      </label>
+      <select className="dash-select" aria-label="Candidate track" value={techFilter} onChange={event => setTechFilter(event.target.value)}>
+        <option value="all">All tracks</option>
+        <option value="tech">Tech only</option>
+        <option value="non-tech">Non-tech only</option>
       </select>
     </div>
+    <div className="dash-table-wrap">
     <table>
       <thead>
         <tr>
           {[["email", "Email"], ["fullName", "Full Name"], ["studentYear", "Student Year"],
             ["major", "Major"], ["appliedBefore", "Applied Before?"], ["candidateType", "Track"]].map(([field, label]) => (
             <th key={field} aria-sort={sortConfig.key === field ? sortConfig.direction : "none"}>
-              <button onClick={() => requestSort(field)} style={{ font: "inherit", color: "inherit", background: "none", border: 0, cursor: "pointer" }}>{label}</button>
+              <button className="dash-sort" onClick={() => requestSort(field)}>{label}</button>
             </th>
           ))}
           <th>Resume</th>
@@ -165,8 +155,12 @@ const TableView = ({
             </td>
           </tr>
         ))}
+        {applications.length === 0 && (
+          <tr className="dash-empty-row"><td colSpan={12}>No applications match these filters.</td></tr>
+        )}
       </tbody>
     </table>
+    </div>
 
     {/* Pagination Component */}
     {totalApplications > 0 && (
