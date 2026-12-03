@@ -62,7 +62,7 @@ afterEach(() => jest.restoreAllMocks());
 
 async function openDashboard() {
   render(<AssociatePage />);
-  await screen.findByRole("heading", { name: "Triton Consulting Group - Associate Portal" });
+  await screen.findByRole("heading", { name: "Associate Portal" });
 }
 
 function phaseColumn(name) {
@@ -168,7 +168,8 @@ test("dragging to a phase updates the API and the table's shared application sta
 
 test("exports retain CSV request options and release download URLs", async () => {
   await openDashboard();
-  fireEvent.click(screen.getByRole("button", { name: "Export Case Groups" }));
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Case groups (CSV)" }));
   await waitFor(() => expect(window.URL.revokeObjectURL).toHaveBeenCalledTimes(1));
   expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/case-groups\/export$/), { responseType: "blob", headers, params: { cycle: "2026-fall" } });
   fireEvent.click(screen.getByRole("button", { name: "Application Phases" }));
@@ -243,8 +244,8 @@ test("refresh closes detail and obtains a new summary list", async () => {
   await openDashboard();
   fireEvent.click(screen.getAllByRole("button", { name: "View Application" })[0]);
   await screen.findByRole("heading", { name: "Applicant 1's Application" });
-  fireEvent.click(screen.getByRole("button", { name: "Refresh Data" }));
-  await screen.findByRole("heading", { name: "Triton Consulting Group - Associate Portal" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh data" }));
+  await screen.findByRole("heading", { name: "Associate Portal" });
   expect(screen.queryByRole("heading", { name: "Applicant 1's Application" })).not.toBeInTheDocument();
   expect(axios.get.mock.calls.filter(([url]) => url.endsWith("/summaries"))).toHaveLength(2);
 });

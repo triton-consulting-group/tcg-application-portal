@@ -54,7 +54,7 @@ test("the backend's non-admin rejection also shows the access page", async () =>
 test("authorized admins still reach the dashboard", async () => {
   axios.post.mockResolvedValue({ data: { isAdmin: true, admin: { name: "Test Admin", role: "admin", permissions: {} } } });
   renderAs({ email: "admin@local.test" });
-  expect(await screen.findByRole("heading", { name: "Triton Consulting Group - Associate Portal" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Associate Portal" })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Associate Login" })).not.toBeInTheDocument();
   expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/applications\/summaries$/), { headers: { Authorization: "Bearer test-token" }, params: { cycle: "2026-fall" } });
 });
@@ -106,6 +106,6 @@ test("switching from a denied account to an authorized account clears the old er
     return { user };
   });
   fireEvent.click(screen.getByRole("button", { name: "Sign in with Google" }));
-  expect(await screen.findByRole("heading", { name: "Triton Consulting Group - Associate Portal" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Associate Portal" })).toBeInTheDocument();
   expect(axios.post).toHaveBeenLastCalledWith(expect.stringMatching(/\/admin\/check$/), { email: "admin@local.test" }, { headers: { Authorization: "Bearer test-token" } });
 });

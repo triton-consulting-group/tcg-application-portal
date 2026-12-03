@@ -7,7 +7,8 @@ import { ColorModeProvider } from './color-mode'
 export function Provider(props) {
   return (
     <ChakraProvider value={defaultSystem}>
-      <ColorModeProvider {...props} />
+      {/* The portal is designed for a light background; don't follow the OS dark mode */}
+      <ColorModeProvider forcedTheme="light" {...props} />
     </ChakraProvider>
   )
 }

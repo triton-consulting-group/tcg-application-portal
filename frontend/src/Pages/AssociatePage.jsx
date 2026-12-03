@@ -10,9 +10,8 @@ import useApplicationDetail from "./AssociateDashboard/useApplicationDetail";
 import { getErrorMessage } from "../utils/caseGroups";
 import BuildCaseGroupsModal from "./ApplicationComponents/BuildCaseGroupsModal";
 import ModalErrorBoundary from "./ApplicationComponents/ModalErrorBoundary";
-import ScheduleBoard from "./ApplicationComponents/ScheduleBoard";
 import RoundFinalizationModal from "./ApplicationComponents/RoundFinalizationModal";
-import RoomsLauncher from "./Rooms/RoomsLauncher";
+import DashboardHeader from "./AssociateDashboard/DashboardHeader";
 import CaseGroupsModal from "./ApplicationComponents/CaseGroupsModal";
 import ProgressBoard from "./ApplicationComponents/ProgressBoard";
 import TableView from "./AssociateDashboard/TableView";
@@ -343,138 +342,21 @@ const AssociatePage = () => {
 
   return (
     <div className="associate-page">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-        <h1>Triton Consulting Group - Associate Portal</h1>
-        <div style={{ textAlign: "right" }}>
-          <p style={{ margin: "0", fontSize: "14px" }}>
-            Welcome, {adminInfo?.name || currentUser?.displayName} ({adminInfo?.role || "Admin"})
-          </p>
-          <div style={{ display: "flex", gap: "8px", marginTop: "5px" }}>
-            <RoomsLauncher key={selectedCycle} cycle={selectedCycle} canCreate={adminInfo?.role === "super_admin"} />
-            <button
-              onClick={handleExportCaseGroups}
-              disabled={exporting}
-              style={{
-                backgroundColor: "#28a745",
-                color: "white",
-                border: "none",
-                padding: "8px 16px",
-                borderRadius: "4px",
-                cursor: exporting ? "not-allowed" : "pointer",
-                fontSize: "14px",
-                opacity: exporting ? 0.6 : 1
-              }}
-            >
-              {exporting ? "Exporting..." : "Export Case Groups"}
-            </button>
-            <button
-              onClick={handleExportAll}
-              disabled={exportingAll}
-              style={{
-                backgroundColor: "#28a745",
-                color: "white",
-                border: "none",
-                padding: "8px 16px",
-                borderRadius: "4px",
-                cursor: exportingAll ? "not-allowed" : "pointer",
-                fontSize: "14px",
-                opacity: exportingAll ? 0.6 : 1
-              }}
-            >
-              {exportingAll ? "Exporting..." : "Export All Applicants"}
-            </button>
-            {adminInfo?.role === "super_admin" && (
-              <>
-                <button
-                  onClick={() => setShowBuildCaseGroups(true)}
-                  style={{
-                    backgroundColor: "#6f42c1",
-                    color: "white",
-                    border: "none",
-                    padding: "8px 16px",
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                    fontSize: "14px"
-                  }}
-                >
-                  Build Case Groups
-                </button>
-                <button
-                  onClick={() => setShowCaseGroups(true)}
-                  style={{
-                    backgroundColor: "#17a2b8",
-                    color: "white",
-                    border: "none",
-                    padding: "8px 16px",
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                    fontSize: "14px"
-                  }}
-                >
-                  Case Groups
-                </button>
-                <button
-                  onClick={() => (window.location.href = "/admin/backups")}
-                  style={{
-                    backgroundColor: "#343a40",
-                    color: "white",
-                    border: "none",
-                    padding: "8px 16px",
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                    fontSize: "14px"
-                  }}
-                >
-                  Backups
-                </button>
-              </>
-            )}
-            {adminInfo?.role === "super_admin" && (
-              <button onClick={() => setShowFinalization(true)}>Finalize round</button>
-            )}
-            <button
-              onClick={() => fetchApplications(selectedCycle)}
-              style={{
-                backgroundColor: "#007bff",
-                color: "white",
-                border: "none",
-                padding: "8px 16px",
-                borderRadius: "4px",
-                cursor: "pointer",
-                fontSize: "14px"
-              }}
-            >
-              Refresh Data
-            </button>
-            {adminInfo?.role === "super_admin" && <button onClick={() => window.location.href = "/admin/settings"} style={{ padding: "12px 20px", background: "#3182ce", color: "white", border: "none", borderRadius: "5px", cursor: "pointer" }}>Portal Settings</button>}
-            {(adminInfo?.role === "super_admin" || adminInfo?.permissions?.canManageAdmins) && (
-              <button
-                onClick={() => window.location.href = "/admin"}
-                style={{
-                  backgroundColor: "#28a745",
-                  color: "white",
-                  border: "none",
-                  padding: "8px 16px",
-                  borderRadius: "4px",
-                  cursor: "pointer",
-                  fontSize: "14px"
-                }}
-              >
-                Manage Admins
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <label>
-        Recruitment cycle{" "}
-        <select value={selectedCycle} onChange={(event) => changeCycle(event.target.value)}>
-          {cycles.map((cycle) => <option key={cycle} value={cycle}>{cycle}</option>)}
-        </select>
-      </label>
-
-      {adminInfo?.role === "super_admin" && selectedCycle && <ScheduleBoard key={selectedCycle} cycle={selectedCycle} />}
+      <DashboardHeader
+        adminInfo={adminInfo}
+        userName={adminInfo?.name || currentUser?.displayName}
+        cycles={cycles}
+        selectedCycle={selectedCycle}
+        onCycleChange={changeCycle}
+        onRefresh={() => fetchApplications(selectedCycle)}
+        onExportCaseGroups={handleExportCaseGroups}
+        exporting={exporting}
+        onExportAll={handleExportAll}
+        exportingAll={exportingAll}
+        onBuildGroups={() => setShowBuildCaseGroups(true)}
+        onViewGroups={() => setShowCaseGroups(true)}
+        onFinalize={() => setShowFinalization(true)}
+      />
 
       <div className="tab-container">
         <div className="tabs">

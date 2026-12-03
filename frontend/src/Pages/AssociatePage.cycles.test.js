@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import axios from 'axios';
 import AssociatePage from './AssociatePage';
 jest.mock('axios', () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() } }));
@@ -21,12 +21,12 @@ beforeEach(() => {
 test('starts on the server active cycle and switches the board list to a historical cycle', async () => {
   render(<AssociatePage />);
   expect(await screen.findByText('Winter Applicant')).toBeInTheDocument();
-  expect(screen.getByLabelText('Recruitment cycle')).toHaveValue('2027-winter');
-  fireEvent.change(screen.getByLabelText('Recruitment cycle'), { target: { value: '2026-fall' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Recruitment cycle: 2027-winter' }));
+  fireEvent.click(within(screen.getByRole('listbox', { name: 'Recruitment cycle' })).getByRole('button', { name: '2026-fall' }));
   expect(await screen.findByText('Fall Applicant')).toBeInTheDocument();
   expect(screen.queryByText('Winter Applicant')).not.toBeInTheDocument();
   expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/summaries$/), expect.objectContaining({ params: { cycle: '2026-fall' } }));
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh Data' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh data' }));
   await waitFor(() => expect(screen.getByText('Fall Applicant')).toBeInTheDocument());
   expect(axios.get.mock.calls.at(-1)[1].params.cycle).toBe('2026-fall');
 });
