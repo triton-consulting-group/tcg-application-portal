@@ -79,11 +79,13 @@ function RoundSchedule({ cycle, kind }) {
   );
 }
 
-export default function ScheduleBoard({ cycle }) {
-  const [open, setOpen] = useState(false);
+// `open` and `hideToggle` let a parent control the panel (the dashboard's Schedule card does).
+export default function ScheduleBoard({ cycle, open: openProp, hideToggle = false }) {
+  const [openState, setOpen] = useState(false);
+  const open = openProp ?? openState;
   const [kind, setKind] = useState("case-night");
   return <section aria-label="Round scheduling" className="schedule-board">
-    <button className="portal-btn portal-btn--outline" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close scheduling" : "Schedule recruitment rounds"}</button>
+    {!hideToggle && <button className="dash-btn dash-btn--secondary" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close scheduling" : "Schedule recruitment rounds"}</button>}
     {open && <>
       <label>Schedule for{" "}<select value={kind} onChange={event => setKind(event.target.value)}>
         <option value="case-night">Case Night</option><option value="final-interview">Final interviews</option>
