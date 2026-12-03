@@ -39,7 +39,7 @@ beforeEach(() => jest.resetAllMocks());
 test("shows the preview, existing-assignment warning and who wasn't placed", async () => {
   axios.post.mockResolvedValueOnce(preview("fp1", { count: 12, emailsSent: 3, handEditsSinceBuild: 2 }));
   render(<BuildCaseGroupsModal onClose={jest.fn()} onBuilt={jest.fn()} />);
-  expect(await screen.findByText(/4 placed/)).toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "4 placed" })).toBeInTheDocument();
   expect(screen.getByText(/replaces the 12 current assignments/)).toBeInTheDocument();
   expect(screen.getByText(/3 of them were already emailed/)).toBeInTheDocument();
   expect(screen.getByText(/2 hand edits since the last build/)).toBeInTheDocument();
@@ -63,7 +63,7 @@ test("confirm builds with the preview's fingerprint", async () => {
   const onBuilt = jest.fn();
   axios.post.mockResolvedValueOnce(preview("fp1")).mockResolvedValueOnce({ data: { created: 4 } });
   render(<BuildCaseGroupsModal onClose={jest.fn()} onBuilt={onBuilt} />);
-  await screen.findByText(/4 placed/); // wait for the preview; the button is disabled until then
+  await screen.findByRole("group", { name: "4 placed" }); // wait for the preview; the button is disabled until then
   fireEvent.click(screen.getByText("Confirm and build"));
   await waitFor(() => expect(onBuilt).toHaveBeenCalledWith(4));
   expect(axios.post).toHaveBeenLastCalledWith(expect.stringMatching(/\/api\/case-groups\/build$/), { fingerprint: "fp1", groupByYear: true }, expect.anything());
@@ -76,7 +76,7 @@ test("a stale preview is reloaded instead of built", async () => {
     .mockRejectedValueOnce({ response: { status: 409, data: { error: "changed" } } })
     .mockResolvedValueOnce(preview("fp2"));
   render(<BuildCaseGroupsModal onClose={jest.fn()} onBuilt={onBuilt} />);
-  await screen.findByText(/4 placed/); // wait for the preview; the button is disabled until then
+  await screen.findByRole("group", { name: "4 placed" }); // wait for the preview; the button is disabled until then
   fireEvent.click(screen.getByText("Confirm and build"));
   expect(await screen.findByText(/Applicants changed since this preview/)).toBeInTheDocument();
   expect(axios.post).toHaveBeenCalledTimes(3);
@@ -89,10 +89,10 @@ describe("keep years together", () => {
   test("is on by default, is sent with the preview, and the summary counts mixed groups", async () => {
     axios.post.mockResolvedValueOnce(preview("fp1"));
     render(<BuildCaseGroupsModal onClose={jest.fn()} onBuilt={jest.fn()} />);
-    await screen.findByText(/4 placed/);
+    await screen.findByRole("group", { name: "4 placed" });
     expect(box()).toBeChecked();
     expect(axios.post.mock.calls[0][1]).toEqual({ groupByYear: true });
-    expect(screen.getByText(/1 group mixes years/)).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "1 group mixes years" })).toBeInTheDocument();
     expect(within(screen.getByText("Ada").closest("[data-person-id]")).getByText("3rd")).toBeInTheDocument();
   });
 
@@ -103,7 +103,7 @@ describe("keep years together", () => {
       .mockResolvedValueOnce(preview("fp-off"))
       .mockResolvedValueOnce({ data: { created: 4 } });
     render(<BuildCaseGroupsModal onClose={jest.fn()} onBuilt={onBuilt} />);
-    await screen.findByText(/4 placed/);
+    await screen.findByRole("group", { name: "4 placed" });
     fireEvent.click(box());
     await waitFor(() => expect(axios.post.mock.calls[1][1]).toEqual({ groupByYear: false }));
     await waitFor(() => expect(screen.getByText("Confirm and build")).not.toBeDisabled());
@@ -116,7 +116,7 @@ describe("keep years together", () => {
 test("preview and build stay within the selected cycle", async () => {
   axios.post.mockResolvedValueOnce(preview("fp1")).mockResolvedValueOnce({ data: { created: 4 } });
   render(<BuildCaseGroupsModal cycle="2027-winter" onClose={jest.fn()} onBuilt={jest.fn()} />);
-  await screen.findByText(/4 placed/);
+  await screen.findByRole("group", { name: "4 placed" });
   expect(axios.post.mock.calls[0][2].params).toEqual({ cycle: "2027-winter" });
   fireEvent.click(screen.getByText("Confirm and build"));
   await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
