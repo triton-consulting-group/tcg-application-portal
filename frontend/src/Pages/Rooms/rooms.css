@@ -57,9 +57,9 @@
   color: #334155;
   font-size: 12px;
   font-weight: 600;
-  text-transform: capitalize;
   white-space: nowrap;
 }
+.room-tag--draft, .room-tag--published, .room-tag--finalized { text-transform: capitalize; }
 .room-tag--draft { background: #fef3c7; color: #92400e; }
 .room-tag--published { background: #dcfce7; color: #166534; }
 .room-tag--finalized { background: var(--blue-soft); color: var(--blue); }
@@ -112,6 +112,9 @@
 .room-card .room-panel-title { font-size: 14px; }
 .room-form-grid { display: grid; grid-template-columns: 2fr 1.4fr 1fr; gap: 14px 16px; }
 .room-field--full { grid-column: 1 / -1; }
+/* Inside a room card the form is narrow: stack the fields */
+.room-card .room-form-grid { grid-template-columns: 1fr; }
+.room-card .room-panel { padding: 14px; }
 .room-field {
   display: flex;
   flex-direction: column;

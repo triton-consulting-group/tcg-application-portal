@@ -22,7 +22,7 @@ test('starts on the server active cycle and switches the board list to a histori
   render(<AssociatePage />);
   expect(await screen.findByText('Winter Applicant')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Recruitment cycle: 2027-winter' }));
-  fireEvent.click(within(screen.getByRole('listbox', { name: 'Recruitment cycle' })).getByRole('button', { name: '2026-fall' }));
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Recruitment cycle' })).getByRole('menuitemradio', { name: '2026-fall' }));
   expect(await screen.findByText('Fall Applicant')).toBeInTheDocument();
   expect(screen.queryByText('Winter Applicant')).not.toBeInTheDocument();
   expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/summaries$/), expect.objectContaining({ params: { cycle: '2026-fall' } }));

@@ -731,7 +731,8 @@ ul.dash-menu-list li { margin: 0; padding: 0; }
 
 /* Applications table */
 .dash-table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: 70vh; /* the wrap scrolls, so the sticky header stays visible */
   border: 1px solid var(--line);
   border-radius: 12px;
   margin-bottom: 16px;
@@ -767,7 +768,7 @@ ul.dash-menu-list li { margin: 0; padding: 0; }
 }
 .dash-sort:hover { color: var(--navy); }
 .associate-page .dash-empty-row td { padding: 48px 16px; text-align: center; color: var(--muted); font-size: 14px; }
-.associate-page .dash-empty-row:hover { background: none; }
+.associate-page .dash-table-wrap tbody tr.dash-empty-row:hover { background: none; }
 
 /* Schedule panel */
 .schedule-board { margin: 0; }
@@ -775,6 +776,7 @@ ul.dash-menu-list li { margin: 0; padding: 0; }
 .associate-page .sched-title { margin: 0 0 2px; font-size: 16px; font-weight: 650; color: var(--ink); text-align: left; }
 .sched-muted { margin: 0; font-size: 13.5px; color: var(--muted); }
 .sched-kind { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.dash-panel .dash-select { padding: 0 36px 0 12px; border: 1px solid var(--line); border-radius: 8px; }
 .sched-kind .dash-select { text-transform: none; letter-spacing: 0; min-width: 180px; }
 .sched-body { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 .sched-status {
@@ -875,7 +877,7 @@ a.dash-btn { text-decoration: none; }
 }
 .bcg-modal .bcg-empty h3 { margin: 0; font-size: 17px; font-weight: 650; color: var(--navy); }
 .bcg-empty p { margin: 0; max-width: 520px; font-size: 14px; line-height: 1.6; color: var(--muted); }
-.bcg-board { flex: 1; min-height: 0; overflow: auto; }
+.bcg-board { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 .bcg-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--line); }
 .bcg-actions { display: flex; gap: 8px; margin-left: auto; }
@@ -890,10 +892,22 @@ a.dash-btn { text-decoration: none; }
 @keyframes dash-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes dash-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-@media (max-width: 640px) {
+.associate-page { overflow: visible; } /* let header dropdowns extend past the card */
+.associate-page .tab-container { overflow-x: auto; }
+
+@media (max-width: 768px) {
   .associate-page { padding: 20px 16px; margin: 16px 8px; }
+  .associate-page .dash-table-wrap th, .associate-page .dash-table-wrap td { padding: 8px 10px; }
+}
+
+@media (max-width: 640px) {
   .dash-topbar { align-items: stretch; }
   .dash-toolbar { width: 100%; }
+  /* Toolbar items share the row; each menu opens at its own button's width so none runs off-screen */
+  .dash-toolbar > .dash-menu { flex: 1 1 auto; }
+  .dash-toolbar > .dash-menu > .dash-btn { width: 100%; justify-content: space-between; }
+  .dash-toolbar .dash-menu-list { left: 0; right: 0; min-width: 0; }
+  .dash-toolbar .dash-menu-item { white-space: normal; }
 }
 
 @media (prefers-reduced-motion: reduce) {

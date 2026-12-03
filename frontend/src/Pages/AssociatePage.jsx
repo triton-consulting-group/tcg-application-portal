@@ -397,6 +397,7 @@ const AssociatePage = () => {
             adminInfo={adminInfo}
             techFilter={techFilter}
             setTechFilter={setTechFilter}
+            filtersActive={Boolean(searchTerm.trim()) || techFilter !== "all"}
           />
         ) : selectedTab === 1 ? (
           <PhasesView

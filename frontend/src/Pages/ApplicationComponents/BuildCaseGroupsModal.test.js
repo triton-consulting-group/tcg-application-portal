@@ -122,3 +122,17 @@ test("preview and build stay within the selected cycle", async () => {
   await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
   expect(axios.post.mock.calls[1][2].params).toEqual({ cycle: "2027-winter" });
 });
+
+test("explains what to do when nobody is marked Case Night - Yes, and the close button closes", async () => {
+  const empty = preview("fp0");
+  empty.data.plan.summary = { eligible: 0, placed: 0, excluded: 0, mixedYearGroups: 0 };
+  empty.data.plan.tracks.Tech = { placed: 0, groupsOf4: 0, groupsOf3: 0, slots: slots(0) };
+  axios.post.mockResolvedValueOnce(empty);
+  const onClose = jest.fn();
+  render(<BuildCaseGroupsModal onClose={onClose} onBuilt={jest.fn()} />);
+  expect(await screen.findByRole("heading", { name: "No applicants are ready for Case Night yet" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Not placed" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Confirm and build" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
