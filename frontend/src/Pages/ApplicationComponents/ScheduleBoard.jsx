@@ -54,26 +54,29 @@ function RoundSchedule({ cycle, kind }) {
   const draft = !data?.round || data.round.status === "draft";
   return (
     <>
-      {error && <p role="alert">{error} <button disabled={saving} onClick={() => { setEdits({}); setAttempt(val => val + 1); }}>Reload schedule</button></p>}
-      {notice && <p role="status">{notice}</p>}
-      {!data && !error && <p role="status">Loading schedule…</p>}
+      {error && <p role="alert" className="sched-alert">{error} <button className="dash-btn dash-btn--secondary dash-btn--sm" disabled={saving} onClick={() => { setEdits({}); setAttempt(val => val + 1); }}>Reload schedule</button></p>}
+      {notice && <p role="status" className="sched-notice">{notice}</p>}
+      {!data && !error && <p role="status" className="sched-muted">Loading schedule…</p>}
       {data && <>
-        {data.round && <p>Round status: {data.round.status}</p>}
+        {data.round && <p className={"sched-status sched-status--" + data.round.status}>Round status: {data.round.status}</p>}
         {kind === "final-interview" && <>
-          {!data.applicants.length && draft && <p>No eligible applicants yet. Finalize Case Night to schedule applicants who passed.</p>}
-          {data.applicants.map(person => (
-            <div key={person.id}>
-              <label>{person.name} · Interview time (Pacific){" "}
+          {!data.applicants.length && draft && <p className="sched-empty">No eligible applicants yet. Finalize Case Night to schedule applicants who passed.</p>}
+          {data.applicants.length > 0 && <div className="sched-list">
+            {data.applicants.map(person => (
+              <label key={person.id} className="sched-row">
+                <span className="sched-name">{person.name} · Interview time (Pacific)</span>
                 <input type="datetime-local" disabled={!draft || saving} value={edits[person.id] ?? person.slot ?? ""}
                   onChange={event => setEdits({ ...edits, [person.id]: event.target.value })}/>
               </label>
-            </div>
-          ))}
-          {draft && data.applicants.length > 0 && <button disabled={!entries.length || entries.some(entry => !entry.slot) || saving} onClick={() => save(false)}>Save interview times</button>}
+            ))}
+          </div>}
         </>}
-        {data.round && <p><a href={"/associate/rounds/" + data.round.id + "/rooms"}>Manage rooms and groups</a></p>}
-        {kind === "case-night" && !data.round && <p>Build Case Night groups before publishing the schedule.</p>}
-        {draft && data.round && <button disabled={saving || !!entries.length} onClick={() => save(true)}>Publish schedule to applicants</button>}
+        {kind === "case-night" && !data.round && <p className="sched-empty">Build Case Night groups before publishing the schedule.</p>}
+        <div className="sched-actions">
+          {data.round && <a className="dash-btn dash-btn--secondary" href={"/associate/rounds/" + data.round.id + "/rooms"}>Manage rooms and groups</a>}
+          {kind === "final-interview" && draft && data.applicants.length > 0 && <button className="dash-btn dash-btn--secondary" disabled={!entries.length || entries.some(entry => !entry.slot) || saving} onClick={() => save(false)}>Save interview times</button>}
+          {draft && data.round && <button className="dash-btn dash-btn--primary" disabled={saving || !!entries.length} onClick={() => save(true)}>Publish schedule to applicants</button>}
+        </div>
       </>}
     </>
   );
@@ -87,10 +90,16 @@ export default function ScheduleBoard({ cycle, open: openProp, hideToggle = fals
   return <section aria-label="Round scheduling" className="schedule-board">
     {!hideToggle && <button className="dash-btn dash-btn--secondary" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close scheduling" : "Schedule recruitment rounds"}</button>}
     {open && <>
-      <label>Schedule for{" "}<select value={kind} onChange={event => setKind(event.target.value)}>
-        <option value="case-night">Case Night</option><option value="final-interview">Final interviews</option>
-      </select></label>
-      <RoundSchedule key={cycle + kind} cycle={cycle} kind={kind}/>
+      <div className="sched-head">
+        <div>
+          <h3 className="sched-title">Schedule</h3>
+          <p className="sched-muted">Pick a round, check its status, then publish times to applicants.</p>
+        </div>
+        <label className="sched-kind"><span>Schedule for</span><select className="dash-select" value={kind} onChange={event => setKind(event.target.value)}>
+          <option value="case-night">Case Night</option><option value="final-interview">Final interviews</option>
+        </select></label>
+      </div>
+      <div className="sched-body"><RoundSchedule key={cycle + kind} cycle={cycle} kind={kind}/></div>
     </>}
   </section>;
 }
