@@ -12,7 +12,7 @@
     "clean": "node -e \"require('fs').rmSync('.tmp',{recursive:true,force:true})\""
   },
   "devDependencies": {
-    "firebase-tools": "^15.37.0",
+    "firebase-tools": "^15.38.1",
     "mongodb-memory-server": "^10.1.4"
   },
   "overrides": {
